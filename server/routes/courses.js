@@ -16,9 +16,14 @@ import {
     markAttendance
 } from '../controllers/student.controller.js';
 
+import { protect, adminOnly } from '../middleware/auth.js';
+
 const router = express.Router();
 
-// Public routes - no authentication required
+// Admin only (was public). The admin Course page already sends its token,
+// and createCourse needs req.user.
+router.use(protect, adminOnly);
+
 router.get('/', getAllCourses);
 router.get('/analytics', getCourseAnalytics);
 router.get('/:id', getCourseById);

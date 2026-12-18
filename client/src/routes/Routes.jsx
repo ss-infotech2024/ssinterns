@@ -1,12 +1,18 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import AdminLogin from "../pages/AdminLogin";
 import EmployeeLogin from "../pages/EmployeeLogin";
 import StudentForm from "../pages/StudentForm";
 import InternRegister from "../pages/InternRegister";
-import DashboardAdmin from "../admin/components/DashboardAdmin";
-import DashboardEmployee from "../employee/components/DashboardEmployee";
-import EmployeeTasks from "../employee/pages/EmployeeTasks";
+// Admin and intern portals load on demand so neither downloads the other's code
+const DashboardAdmin = lazy(() => import("../admin/components/DashboardAdmin"));
+const DashboardEmployee = lazy(() => import("../employee/components/DashboardEmployee"));
+
+const PageLoader = () => (
+  <div className="flex min-h-screen items-center justify-center bg-slate-50" role="status" aria-label="Loading">
+    <span className="h-8 w-8 animate-spin rounded-full border-2 border-violet-600 border-t-transparent" />
+  </div>
+);
 
 // Protected Route Component
 const ProtectedRoute = ({ children, requiredRole }) => {
@@ -60,6 +66,7 @@ const PublicRoute = ({ children, restrictedFor }) => {
 };
 
 const AppRoutes = () => (
+  <Suspense fallback={<PageLoader />}>
   <Routes>
     {/* Public routes */}
     <Route 
@@ -113,17 +120,12 @@ const AppRoutes = () => (
         </ProtectedRoute>
       } 
     />
-    <Route 
-      path="/my/tasks" 
-      element={
-        <ProtectedRoute requiredRole="employee">
-          <EmployeeTasks />
-        </ProtectedRoute>
-      } 
-    />
+    {/* Old standalone tasks URL now lives inside the intern portal */}
+    <Route path="/my/tasks" element={<Navigate to="/employee/dashboard/my/tasks" replace />} />
     {/* Catch all route */}
     <Route path="*" element={<Navigate to="/" replace />} />
   </Routes>
+  </Suspense>
 );
 
 export default AppRoutes;

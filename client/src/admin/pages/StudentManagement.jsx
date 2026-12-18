@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { API_ORIGIN } from "../../config/api";
 import * as XLSX from "xlsx";
 
 // === SVG ICONS ===
@@ -82,7 +83,7 @@ const EmployeeManagement = () => {
   const [bulkResult, setBulkResult] = useState(null);
 
   const token = localStorage.getItem("adminToken");
-  const API_URL = "https://ssinternsbacknedv2.onrender.com/api";
+  const API_URL = `${API_ORIGIN}/api`;
 
   const departments = [
     { id: 1, name: "Sales" },

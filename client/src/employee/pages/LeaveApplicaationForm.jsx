@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { API_ORIGIN } from "../../config/api";
 import { format } from 'date-fns';
 import {
   Calendar, FileText, Clock, CheckCircle, XCircle, Trash2, AlertCircle, Send
 } from 'lucide-react';
 import { toast, Toaster } from 'react-hot-toast';
 
-const API_BASE = 'https://ssinternsbacknedv2.onrender.com/api/leaves';
+const API_BASE = `${API_ORIGIN}/api/leaves`;
 
 export default function LeaveApplicationForm() {
   const [formData, setFormData] = useState({

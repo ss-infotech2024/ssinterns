@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { API_ORIGIN } from "../../config/api";
 import toast, { Toaster } from "react-hot-toast";
 import axios from "axios";
 import * as XLSX from "xlsx";
@@ -7,7 +8,7 @@ import { DEPARTMENTS } from "../../constants/departments";
 
 // ─── API ──────────────────────────────────────────────────────────────────────
 const API = axios.create({
-  baseURL: "https://ssinternsbacknedv2.onrender.com/api",
+  baseURL: `${API_ORIGIN}/api`,
   timeout: 10000,
 });
 API.interceptors.request.use((config) => {
@@ -17,15 +18,6 @@ API.interceptors.request.use((config) => {
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const calcPerformance = (tasks = [], attendance = 0) => {
-  const completed = tasks.filter(
-    (t) => t.status === "Completed" || t.status === "completed"
-  ).length;
-  const taskScore = tasks.length > 0 ? (completed / tasks.length) * 100 : 0;
-  return Math.round(taskScore * 0.6 + attendance * 0.4);
-};
-
-
 const deptColor  = (id) => DEPARTMENTS.find((d) => d.id === id)?.color || "bg-gray-100 text-gray-800";
 const deptName   = (id) => DEPARTMENTS.find((d) => d.id === id)?.name  || "Unknown";
 const perfColor  = (p) =>
@@ -148,7 +140,7 @@ const EmployeeManagement = () => {
   const BLANK_FORM = {
     name: "", email: "", phone: "", department: "", position: "",
     salary: "", joiningDate: "", status: "Active", employeeType: "Employee",
-    loginId: "", password: "",
+    loginId: "", password: "", internshipEndDate: "", batch: "",
   };
   const [formData, setFormData] = useState(BLANK_FORM);
 
@@ -185,64 +177,16 @@ const EmployeeManagement = () => {
 
   // ── Step-2: parallel enrich (tasks + attendance) ────────────────────────────
   const enrichAll = useCallback(async (list) => {
-    setEnriching(true);
-
-    // Fan-out ALL requests simultaneously – no batching delays
-    const jobs = list.map(async (emp) => {
-      try {
-        const [tasksRes, attRes] = await Promise.allSettled([
-          API.get(`/admin/tasks/${emp._id}`),
-          API.get(`/attendance/${emp._id}/attendance`),
-        ]);
-
-        const tasks =
-          tasksRes.status === "fulfilled"
-            ? Array.isArray(tasksRes.value.data)
-              ? tasksRes.value.data
-              : tasksRes.value.data?.tasks || []
-            : [];
-
-        const attRecords =
-          attRes.status === "fulfilled"
-            ? Array.isArray(attRes.value.data)
-              ? attRes.value.data
-              : attRes.value.data?.attendance || []
-            : [];
-
-        const present = attRecords.filter(
-          (r) => r.status === "Present" || r.status === "present"
-        ).length;
-        const attendanceRate =
-          attRecords.length > 0
-            ? Math.round((present / attRecords.length) * 100)
-            : 0;
-
-        const completed = tasks.filter(
-          (t) => t.status === "Completed" || t.status === "completed"
-        ).length;
-
-        return {
-          id: emp._id,
-          tasks,
-          completedTasks: completed,
-          totalTasks: tasks.length,
-          attendance: attendanceRate,
-          performance: calcPerformance(tasks, attendanceRate),
-        };
-      } catch {
-        return {
-          id: emp._id, tasks: [], completedTasks: 0,
-          totalTasks: 0, attendance: 0, performance: 0,
-        };
-      }
-    });
-
-    // Stream results into state as each resolves (fastest UX)
-    const settled = await Promise.allSettled(jobs);
     const map = {};
-    settled.forEach((r) => {
-      if (r.status === "fulfilled" && r.value?.id) map[r.value.id] = r.value;
-    });
+    for (const emp of list) {
+      map[emp._id] = {
+        id: emp._id,
+        completedTasks: emp.taskStats?.completed || 0,
+        totalTasks: emp.taskStats?.total || 0,
+        attendance: emp.attendancePercentage || 0,
+        performance: emp.performance || 0,
+      };
+    }
     setEnriched(map);
     setEnriching(false);
   }, []);
@@ -339,6 +283,15 @@ const EmployeeManagement = () => {
       toast.error(err.response?.data?.message || "Failed to create employee");
     }
   };
+
+  // Date inputs need yyyy-mm-dd; stats fields are not part of the record
+  const toEditable = (emp) => ({
+    ...emp,
+    joiningDate: emp.joiningDate ? String(emp.joiningDate).slice(0, 10) : "",
+    internshipEndDate: emp.internshipEndDate ? String(emp.internshipEndDate).slice(0, 10) : "",
+    internshipStatus: emp.internshipStatus || "Ongoing",
+    batch: emp.batch || "",
+  });
 
   const handleEdit = async (e) => {
     e.preventDefault();
@@ -1219,7 +1172,7 @@ const EmployeeManagement = () => {
                                 className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition" title="View">
                                 <IEye />
                               </button>
-                              <button onClick={() => { setSelectedEmp(emp); setEditOpen(true); }}
+                              <button onClick={() => { setSelectedEmp(toEditable(emp)); setEditOpen(true); }}
                                 className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition" title="Edit">
                                 <IEdit />
                               </button>
@@ -1257,6 +1210,8 @@ const EmployeeManagement = () => {
               { label:"Position *",     key:"position",     type:"text",   required:true,  placeholder:"Software Engineer" },
               { label:"Salary (₹) *",  key:"salary",       type:"number", required:true,  placeholder:"50000" },
               { label:"Joining Date *", key:"joiningDate",  type:"date",   required:true },
+              { label:"Internship End Date", key:"internshipEndDate", type:"date" },
+              { label:"Batch",          key:"batch",        type:"text",   placeholder:"e.g. Jan-2027" },
               { label:"Login ID *",     key:"loginId",      type:"text",   required:true,  placeholder:"john.doe" },
               { label:"Password *",     key:"password",     type:"text",   required:true,  placeholder:"min 6 chars", minLength:6 },
             ]}
@@ -1336,11 +1291,15 @@ const EmployeeManagement = () => {
                 { label:"Phone",       key:"phone",    type:"tel" },
                 { label:"Position *",  key:"position", type:"text",   required:true },
                 { label:"Salary (₹)*", key:"salary",   type:"number", required:true },
+                { label:"Joining Date", key:"joiningDate", type:"date" },
+                { label:"Internship End Date", key:"internshipEndDate", type:"date" },
+                { label:"Batch",       key:"batch",    type:"text" },
               ]}
               selects={[
                 { label:"Department *", key:"department",  required:true, opts:[["","Select dept"], ...DEPARTMENTS.map(d=>[d.id,d.name])] },
                 { label:"Type",         key:"employeeType",               opts:[["Employee","Employee"],["Intern","Intern"]] },
                 { label:"Status",       key:"status",                     opts:[["Active","Active"],["Inactive","Inactive"]] },
+                { label:"Internship",   key:"internshipStatus",           opts:[["Ongoing","Ongoing"],["Completed","Completed"],["Discontinued","Discontinued"]] },
               ]}
               data={selectedEmp} onChange={(k, v) => setSelectedEmp(p => ({ ...p, [k]: v }))}
             />
@@ -1405,6 +1364,9 @@ const EmployeeManagement = () => {
                 ["Phone",       selectedEmp.phone || "N/A"],
                 ["Salary",      `₹${selectedEmp.salary?.toLocaleString() || 0}`],
                 ["Joining",     selectedEmp.joiningDate ? new Date(selectedEmp.joiningDate).toLocaleDateString() : "N/A"],
+                ["Internship ends", selectedEmp.internshipEndDate ? new Date(selectedEmp.internshipEndDate).toLocaleDateString() : "Not set"],
+                ["Internship",  selectedEmp.internshipStatus || "Ongoing"],
+                ["Batch",       selectedEmp.batch || "—"],
                 ["Performance", `${selectedEmp.performance || 0}%`],
                 ["Tasks",       `${selectedEmp.completedTasks || 0}/${selectedEmp.totalTasks || 0}`],
                 ["Attendance",  `${selectedEmp.attendance || 0}%`],

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { API_ORIGIN } from "../../config/api";
 import { format } from 'date-fns';
 import {
   Users, CheckCircle, IndianRupee, Clock, RefreshCw, Search,
@@ -6,7 +7,7 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'react-hot-toast';
 
-const API_URL = 'https://ssinternsbacknedv2.onrender.com/api/lead';
+const API_URL = `${API_ORIGIN}/api/lead`;
 
 export default function AdminLeadIncentiveDashboard() {
   const [leads, setLeads] = useState([]);
@@ -49,7 +50,7 @@ export default function AdminLeadIncentiveDashboard() {
     try {
       const [leadsRes, empRes] = await Promise.all([
         fetch(`${API_URL}/all`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('https://ssinternsbacknedv2.onrender.com/api/employee/all', { headers: { Authorization: `Bearer ${token}` } })
+        fetch(`${API_ORIGIN}/api/employee/all`, { headers: { Authorization: `Bearer ${token}` } })
       ]);
 
       if (leadsRes.ok) {

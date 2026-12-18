@@ -1,558 +1,392 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";import {
-  Routes,
-  Route,
-  Link,
-  useNavigate,
-  useLocation,
-  Navigate,
-} from "react-router-dom";
-
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { Routes, Route, NavLink, Link, useNavigate, useLocation, Navigate } from "react-router-dom";
+import { Toaster, toast } from "react-hot-toast";
 import {
-  RiDashboardHorizontalFill,
-  RiTaskLine,
-  RiCalendarScheduleLine,
-} from "react-icons/ri";
-import {
-  FaBusinessTime,
-  FaUserClock,
-  FaTasks,
-  FaFileSignature,
-  FaMoneyBillWave,
-  FaUserGraduate,
-  FaUserPlus
-} from "react-icons/fa";
-
-import { SiGoogletasks, SiGoogleforms } from "react-icons/si";
-import { BsQrCodeScan } from "react-icons/bs";
-import { FiSettings } from "react-icons/fi";
+  LayoutDashboard, ListChecks, Send, CalendarCheck, TrendingUp, Megaphone, FileText, UserRound,
+  GraduationCap, QrCode, Users, Wallet, Bell, Menu, X, LogOut, ChevronDown, CheckCheck, Loader2,
+} from "lucide-react";
 
 // Pages
-import EmployeeAttendance from "../pages/EmployeeAttendance";
-import EmployeeSettings from "../pages/EmployeeSettings";
+import InternOverview from "../pages/InternOverview";
+import MyTasks from "../pages/EmployeeTasks";
+import MySubmissions from "../pages/MySubmissions";
+import InternAttendance from "../pages/EmployeeAttendance";
+import Performance from "../pages/Performance";
+import Announcements from "../pages/Announcements";
+import Profile from "../pages/EmployeeSettings";
 import Expense from "../pages/Expense";
 import QRStudentAttendance from "../pages/QRStudentAttendance";
 import StudentAttendance from "../pages/StudentAttendance";
-import TaskTracker from "../pages/TaskTracker";
-import CourseManagement from "../pages/CourseMagement";
-import StudentForm from "../../pages/StudentForm";
-import EmployeeData from "../pages/EmployeeData";
 import LeadManagement from "../pages/LeadManagement";
 import LeaveApplicationForm from "../pages/LeaveApplicaationForm";
-import EmployeeTasks from "../pages/EmployeeTasks";
+import { internFetch, clearInternSession } from "../../config/api";
+import { fmtRelative, readStoredIntern } from "../lib/format";
 
-/* ==================== DASHBOARD CONTENT ==================== */
-const DashboardContent = () => {
-  const [stats, setStats] = useState({
-    totalTasks: 0,
-    completedTasks: 0,
-    pendingTasks: 0,
-    attendanceRate: 0,
-    workingHours: 0,
-  });
-  const [recentTasks, setRecentTasks] = useState([]);
-  const [recentAttendance, setRecentAttendance] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [quickActionLoading, setQuickActionLoading] = useState(null);
+const BASE = "/employee/dashboard";
 
-  const token = localStorage.getItem("employeeToken");
-  const employee = useMemo(() => {
-    const data = localStorage.getItem("employeeData");
-    return data ? JSON.parse(data) : null;
+// Navigation, grouped. `interns: false` = only for non-intern accounts (existing rule).
+const NAV = [
+  {
+    group: "Internship",
+    items: [
+      { to: "", label: "Overview", icon: LayoutDashboard, end: true },
+      { to: "my/tasks", label: "My Tasks", icon: ListChecks },
+      { to: "submissions", label: "Submissions", icon: Send },
+      { to: "attendance", label: "Attendance", icon: CalendarCheck },
+      { to: "performance", label: "Performance", icon: TrendingUp },
+    ],
+  },
+  {
+    group: "Updates & requests",
+    items: [
+      { to: "announcements", label: "Announcements", icon: Megaphone },
+      { to: "leaverequest", label: "Leave Requests", icon: FileText },
+    ],
+  },
+  {
+    group: "Workspace",
+    items: [
+      { to: "leadmanagement", label: "Lead Management", icon: Users },
+      { to: "students", label: "Students Attendance", icon: GraduationCap, interns: false },
+      { to: "QRstudentattendance", label: "Student QR Attendance", icon: QrCode, interns: false },
+      { to: "expense", label: "Expenses", icon: Wallet },
+    ],
+  },
+  {
+    group: "Account",
+    items: [{ to: "profile", label: "My Profile", icon: UserRound }],
+  },
+];
+
+const MOBILE_TABS = [
+  { to: "", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "my/tasks", label: "Tasks", icon: ListChecks },
+  { to: "attendance", label: "Attendance", icon: CalendarCheck },
+  { to: "profile", label: "Profile", icon: UserRound },
+];
+
+// Paths an intern may open (sub-paths included). Mirrors the previous rule set.
+const INTERN_ALLOWED = ["", "my/tasks", "submissions", "attendance", "performance", "announcements",
+  "leaverequest", "leadmanagement", "expense", "profile", "settings", "task"];
+
+const initials = (name = "") => name.split(" ").filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("") || "?";
+
+/* ---------------- Notifications ---------------- */
+const NotificationBell = () => {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState([]);
+  const [unread, setUnread] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const ref = useRef(null);
+  const navigate = useNavigate();
+
+  const load = useCallback(async () => {
+    try {
+      const data = await internFetch("/employee/my/notifications?limit=15");
+      setItems(data.notifications || []);
+      setUnread(data.unread || 0);
+    } catch {
+      // the bell is non-critical; keep the last known state
+    }
   }, []);
 
-  const fetchDashboardData = useCallback(async () => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const [tasksRes, attRes] = await Promise.all([
-        fetch("/api/employee/tasks", {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch("/api/employee/attendance", {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-      ]);
-
-      const tasksJson = tasksRes.ok ? await tasksRes.json() : { success: false, tasks: [] };
-      const attJson = attRes.ok ? await attRes.json() : { success: false, attendance: [] };
-
-      if (tasksJson.success) {
-        const tasks = tasksJson.tasks || [];
-        const completed = tasks.filter(t => t.status === "Completed").length;
-        const pending = tasks.filter(t => ["Pending", "In Progress"].includes(t.status)).length;
-
-        setRecentTasks(tasks.slice(0, 5));
-        setStats(s => ({
-          ...s,
-          totalTasks: tasks.length,
-          completedTasks: completed,
-          pendingTasks: pending,
-        }));
-      }
-
-      if (attJson.success) {
-        const att = attJson.attendance || [];
-        const recent = att.slice(0, 5);
-        setRecentAttendance(recent);
-
-        const totalHours = att.reduce((sum, r) => sum + (r.workingHours || 0), 0);
-        const thirtyDaysAgo = new Date();
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        const last30 = att.filter(r => new Date(r.date) >= thirtyDaysAgo);
-        const present = last30.filter(r => r.status === "Present").length;
-        const rate = last30.length > 0 ? Math.round((present / last30.length) * 100) : 0;
-
-        setStats(s => ({
-          ...s,
-          workingHours: Math.round(totalHours),
-          attendanceRate: Math.min(rate, 100),
-        }));
-      }
-    } catch (error) {
-      console.error("Failed to fetch dashboard data:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 60_000);
+    return () => clearInterval(id);
+  }, [load]);
 
   useEffect(() => {
-    fetchDashboardData();
-  }, [fetchDashboardData]);
+    if (!open) return undefined;
+    const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
-  const handleQuickAction = async (action) => {
-    if (!token) return;
-
-    setQuickActionLoading(action);
+  const markAll = async () => {
+    setLoading(true);
     try {
-      const endpoint = action === "clockIn" ? "clock-in" : "clock-out";
-      const res = await fetch(`/api/employee/${endpoint}`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-      });
-      const data = await res.json();
-
-      if (!res.ok) throw new Error(data.message || "Action failed");
-
-      alert(data.message || `Clocked ${action === "clockIn" ? "in" : "out"}!`);
-      fetchDashboardData();
+      await internFetch("/employee/my/notifications/read", { method: "PATCH", body: {} });
+      setItems((list) => list.map((n) => ({ ...n, read: true })));
+      setUnread(0);
     } catch (err) {
-      alert(err.message);
+      toast.error(err.message);
     } finally {
-      setQuickActionLoading(null);
+      setLoading(false);
     }
   };
 
-  const formatDate = (d) => new Date(d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  const formatTime = (d) => d ? new Date(d).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }) : "-";
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-purple-600"></div>
-      </div>
-    );
-  }
+  const openItem = async (n) => {
+    setOpen(false);
+    if (!n.read) {
+      setItems((list) => list.map((x) => (x._id === n._id ? { ...x, read: true } : x)));
+      setUnread((u) => Math.max(0, u - 1));
+      internFetch("/employee/my/notifications/read", { method: "PATCH", body: { id: n._id } }).catch(() => {});
+    }
+    if (n.link) navigate(n.link);
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Welcome */}
-      <div className="bg-gradient-to-r from-purple-600 to-blue-600 rounded-2xl p-6 text-white">
-        <h1 className="text-3xl font-bold mb-2">Welcome back, {employee?.name?.split(" ")[0] || "Employee"}!</h1>
-        <p className="text-purple-100">
-          {employee?.employeeType === "Intern"
-            ? "Intern Dashboard - Limited Access Mode"
-            : "Here's your dashboard overview for today."}
-        </p>
-        <div className="flex flex-wrap gap-4 mt-4">
-          {["Position", "Department", "Status", "Type"].map((label, i) => (
-            <div key={i} className="bg-white/20 backdrop-blur-sm rounded-lg px-4 py-2">
-              <p className="text-sm opacity-90">{label}</p>
-              <p className="font-semibold">
-                {label === "Department"
-                  ? employee?.department === 1 ? "Sales"
-                    : employee?.department === 2 ? "Marketing"
-                      : employee?.department === 3 ? "Development" : "Other"
-                  : label === "Status" ? employee?.status || "Active"
-                    : label === "Type" ? employee?.employeeType || "Employee"
-                      : employee?.position || "Employee"}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Quick Actions - Hide clock in/out for interns if needed */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {[
-          ...(employee?.employeeType !== "Intern" ? [
-            { action: "clockIn", label: "Clock In", color: "green", icon: <FaUserClock /> },
-            { action: "clockOut", label: "Clock Out", color: "red", icon: <FaUserClock /> },
-          ] : []),
-          { to: "/employee/dashboard/task", label: "My Tasks", color: "blue", icon: <FaTasks /> },
-          { to: "/employee/dashboard/attendance", label: "Attendance", color: "purple", icon: <RiCalendarScheduleLine /> },
-        ].map((btn, i) => (
-          btn.to ? (
-            <Link key={i} to={btn.to} className={`bg-${btn.color}-500 hover:bg-${btn.color}-600 text-white p-4 rounded-xl flex items-center justify-center space-x-3 transition-colors`}>
-              {btn.icon} <span className="font-semibold">{btn.label}</span>
-            </Link>
-          ) : (
-            <button key={i} onClick={() => handleQuickAction(btn.action)} disabled={quickActionLoading === btn.action}
-              className={`bg-${btn.color}-500 hover:bg-${btn.color}-600 disabled:bg-${btn.color}-400 text-white p-4 rounded-xl flex items-center justify-center space-x-3 transition-colors`}>
-              {quickActionLoading === btn.action ? (
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-              ) : btn.icon}
-              <span className="font-semibold">{quickActionLoading === btn.action ? "..." : btn.label}</span>
-            </button>
-          )
-        ))}
-      </div>
-
-      {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {[
-          { label: "Total Tasks", value: stats.totalTasks, icon: <RiTaskLine />, color: "blue", extra: `${stats.completedTasks} done • ${stats.pendingTasks} pending` },
-          { label: "Attendance Rate", value: `${stats.attendanceRate}%`, icon: <FaBusinessTime />, color: "green", progress: stats.attendanceRate },
-          { label: "Working Hours", value: `${stats.workingHours}h`, icon: <RiCalendarScheduleLine />, color: "purple" },
-          { label: "Performance", value: `${employee?.performance ?? 0}%`, icon: <RiDashboardHorizontalFill />, color: "orange" },
-        ].map((stat, i) => (
-          <div key={i} className="bg-white rounded-xl p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-gray-600 text-sm font-medium">{stat.label}</p>
-                <p className="text-3xl font-bold text-gray-900 mt-1">{stat.value}</p>
-              </div>
-              <div className={`p-3 bg-${stat.color}-100 rounded-lg`}>
-                <span className={`text-2xl text-${stat.color}-600`}>{stat.icon}</span>
-              </div>
-            </div>
-            {stat.progress && (
-              <div className="mt-4">
-                <div className="w-full bg-gray-200 rounded-full h-2">
-                  <div className={`bg-${stat.color}-600 h-2 rounded-full transition-all duration-500`} style={{ width: `${stat.progress}%` }}></div>
-                </div>
-              </div>
+    <div className="relative" ref={ref}>
+      <button
+        onClick={() => { setOpen((o) => !o); if (!open) load(); }}
+        className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+        aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`}
+        aria-expanded={open}
+      >
+        <Bell className="h-[18px] w-[18px]" />
+        {unread > 0 && (
+          <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-semibold text-white">
+            {unread > 9 ? "9+" : unread}
+          </span>
+        )}
+      </button>
+      {open && (
+        <div className="fixed inset-x-3 top-16 z-40 rounded-xl border border-slate-200 bg-white shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-96">
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <p className="text-sm font-semibold text-slate-900">Notifications</p>
+            {unread > 0 && (
+              <button onClick={markAll} disabled={loading} className="inline-flex items-center gap-1 text-xs font-medium text-violet-700 hover:text-violet-800">
+                {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCheck className="h-3.5 w-3.5" />} Mark all read
+              </button>
             )}
-            {stat.extra && <p className="mt-2 text-xs text-gray-500">{stat.extra}</p>}
           </div>
-        ))}
-      </div>
-
-      {/* Recent */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {[
-          {
-            title: "Recent Tasks", data: recentTasks, link: "/employee/dashboard/task", key: "_id", render: t => (
-              <div className="flex items-center justify-between p-3 border border-gray-100 rounded-lg hover:bg-gray-50">
-                <div className="flex items-center space-x-3">
-                  <div className={`w-3 h-3 rounded-full ${t.priority === "High" ? "bg-red-500" : t.priority === "Medium" ? "bg-yellow-500" : "bg-green-500"}`}></div>
-                  <div>
-                    <p className="font-medium">{t.title}</p>
-                    <p className="text-sm text-gray-500">Due: {t.dueDate ? formatDate(t.dueDate) : "No due date"}</p>
-                  </div>
-                </div>
-                <span className={`px-2 py-1 rounded-full text-xs font-medium ${t.status === "Completed" ? "bg-green-100 text-green-800" : t.status === "In Progress" ? "bg-blue-100 text-blue-800" : "bg-yellow-100 text-yellow-800"}`}>
-                  {t.status}
-                </span>
-              </div>
-            )
-          },
-          {
-            title: "Recent Attendance", data: recentAttendance, link: "/employee/dashboard/attendance", key: "_id", render: r => (
-              <div className="flex items-center justify-between p-3 border border-gray-100 rounded-lg hover:bg-gray-50">
-                <div>
-                  <p className="font-medium">{formatDate(r.date)}</p>
-                  <p className="text-sm text-gray-500">
-                    {r.clockIn && `In: ${formatTime(r.clockIn)}`}
-                    {r.clockOut && ` • Out: ${formatTime(r.clockOut)}`}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${r.status === "Present" ? "bg-green-100 text-green-800" : r.status === "Absent" ? "bg-red-100 text-red-800" : "bg-yellow-100 text-yellow-800"}`}>
-                    {r.status}
+          <ul className="max-h-96 overflow-y-auto py-1">
+            {items.length === 0 ? (
+              <li className="px-4 py-10 text-center text-sm text-slate-500">You're all caught up.</li>
+            ) : items.map((n) => (
+              <li key={n._id}>
+                <button onClick={() => openItem(n)} className="flex w-full gap-3 px-4 py-3 text-left hover:bg-slate-50">
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.read ? "bg-transparent" : "bg-violet-600"}`} aria-hidden />
+                  <span className="min-w-0">
+                    <span className={`block truncate text-sm ${n.read ? "text-slate-600" : "font-medium text-slate-900"}`}>{n.title}</span>
+                    {n.message && <span className="mt-0.5 line-clamp-2 block text-xs text-slate-500">{n.message}</span>}
+                    <span className="mt-1 block text-[11px] text-slate-400">{fmtRelative(n.createdAt)}</span>
                   </span>
-                  {r.workingHours && <p className="text-sm text-gray-500 mt-1">{r.workingHours}h</p>}
-                </div>
-              </div>
-            )
-          }
-        ].map((section, i) => (
-          <div key={i} className="bg-white rounded-xl p-6 shadow-sm border border-gray-100">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">{section.title}</h3>
-              <Link to={section.link} className="text-purple-600 hover:text-purple-700 text-sm font-medium">View all</Link>
-            </div>
-            <div className="space-y-4">
-              {section.data.length > 0 ? section.data.map(item => (
-                <div key={item[section.key]}>{section.render(item)}</div>
-              )) : <p className="text-gray-500 text-center py-4">No records found</p>}
-            </div>
-          </div>
-        ))}
-      </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 };
 
+/* ---------------- Account menu ---------------- */
+const AccountMenu = ({ employee, onLogout }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onClick = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex items-center gap-2 rounded-lg p-1 pr-2 hover:bg-slate-100"
+        aria-expanded={open} aria-label="Account menu"
+      >
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-100 text-xs font-semibold text-violet-700">
+          {initials(employee?.name)}
+        </span>
+        <span className="hidden max-w-[140px] truncate text-sm font-medium text-slate-700 md:block">{employee?.name}</span>
+        <ChevronDown className="hidden h-4 w-4 text-slate-400 md:block" />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+          <div className="border-b border-slate-100 px-4 py-3">
+            <p className="truncate text-sm font-medium text-slate-900">{employee?.name}</p>
+            <p className="truncate text-xs text-slate-500">{employee?.email}</p>
+          </div>
+          <Link to={`${BASE}/profile`} onClick={() => setOpen(false)} className="flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50">
+            <UserRound className="h-4 w-4" /> My profile
+          </Link>
+          <button onClick={onLogout} className="flex w-full items-center gap-2 px-4 py-2 text-sm text-rose-600 hover:bg-rose-50">
+            <LogOut className="h-4 w-4" /> Log out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ---------------- Sidebar content (desktop + mobile drawer) ---------------- */
+const SidebarNav = ({ groups, employee, isIntern, onNavigate }) => (
+  <div className="flex h-full flex-col">
+    <div className="flex h-16 items-center gap-2.5 px-5">
+      <img src="/logo.jpg" alt="" className="h-8 w-8 rounded-lg object-cover" />
+      <div className="leading-tight">
+        <p className="text-sm font-semibold text-slate-900">SS Interns</p>
+        <p className="text-[11px] text-slate-500">{isIntern ? "Intern portal" : "Team portal"}</p>
+      </div>
+    </div>
+    <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3" aria-label="Main">
+      {groups.map((g) => (
+        <div key={g.group}>
+          <p className="mb-1 px-3 text-[11px] font-medium uppercase tracking-wider text-slate-400">{g.group}</p>
+          <ul className="space-y-0.5">
+            {g.items.map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to ? `${BASE}/${item.to}` : BASE}
+                  end={item.end}
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                      isActive ? "bg-violet-50 font-medium text-violet-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    }`
+                  }
+                >
+                  <item.icon className="h-4 w-4 shrink-0" />
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+    {employee && (
+      <div className="m-3 rounded-xl border border-slate-200 p-3">
+        <p className="truncate text-sm font-medium text-slate-900">{employee.name}</p>
+        <p className="truncate text-xs text-slate-500">{employee.position || (isIntern ? "Intern" : "Team member")}</p>
+      </div>
+    )}
+  </div>
+);
+
 /* ==================== MAIN LAYOUT ==================== */
 const DashboardEmployee = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const [employee, setEmployee] = useState(readStoredIntern);
 
-  // Check authentication on mount only
+  // Keep the header in sync when the profile page saves changes
   useEffect(() => {
-    const token = localStorage.getItem("employeeToken");
-    if (!token) {
-      navigate("/employee/login", { replace: true });
-    }
-  }, [navigate]);
-
-  const employee = useMemo(() => {
-    const raw = localStorage.getItem("employeeData");
-    return raw ? JSON.parse(raw) : null;
+    const sync = () => setEmployee(readStoredIntern());
+    window.addEventListener("intern-profile-updated", sync);
+    return () => window.removeEventListener("intern-profile-updated", sync);
   }, []);
 
+  const isIntern = employee?.employeeType === "Intern";
+  const groups = useMemo(
+    () => NAV.map((g) => ({ ...g, items: g.items.filter((i) => !(isIntern && i.interns === false)) })).filter((g) => g.items.length),
+    [isIntern]
+  );
+
+  const subPath = location.pathname.replace(BASE, "").replace(/^\/|\/$/g, "");
+  const allowed = !isIntern || INTERN_ALLOWED.some((p) => subPath === p || (p && subPath.startsWith(`${p}/`)));
+
+  useEffect(() => setDrawerOpen(false), [location.pathname]);
+
   const handleLogout = () => {
-    localStorage.removeItem("employeeToken");
-    localStorage.removeItem("employeeData");
-    localStorage.removeItem("userRole");
-    localStorage.removeItem("employeeId");
-    localStorage.removeItem("employeeEmail");
+    clearInternSession();
     navigate("/employee/login", { replace: true });
   };
 
-  // Define all possible menu items
-  const allMenuItems = [
-    { path: "/employee/dashboard", label: "Dashboard", icon: <RiDashboardHorizontalFill /> },
-    { path: "/employee/dashboard/students", label: "Students Attendance", icon: <FaUserGraduate /> },
-    // { path: "/employee/dashboard/courses", label: "Course Management", icon: <FaFileSignature /> },
-    { path: "/employee/dashboard/attendance", label: "My Attendance", icon: <FaBusinessTime /> },
-    { path: "/employee/dashboard/QRstudentattendance", label: "Student QR Attendance", icon: <BsQrCodeScan /> },
-    { path: "/employee/dashboard/leaverequest", label: "Leave Request", icon: <SiGoogleforms /> },
-    { path: "/employee/dashboard/leadmanagement", label: "Lead Management", icon: <FaUserPlus /> },
-    { path: "/employee/dashboard/my/tasks", label: "My Tasks", icon: <SiGoogletasks /> },
-    { path: "/employee/dashboard/settings", label: "Settings", icon: <FiSettings /> },
-  ];
-
-  // Filter menu items based on employeeType
-  const getFilteredMenuItems = () => {
-    if (!employee) return allMenuItems;
-
-    // If employeeType is "Intern", only show specific routes
-    if (employee.employeeType === "Intern") {
-      return allMenuItems.filter(item => {
-        const allowedRoutes = [
-          "/employee/dashboard", // Dashboard
-          "/employee/dashboard/attendance", // My Attendance
-          "/employee/dashboard/leaverequest", // Leave Request
-          "/employee/dashboard/leadmanagement", // Lead Management (if interns need this)
-          "/employee/dashboard/expense", // Expense
-          "/employee/dashboard/my/tasks", // My Tasks
-          "/employee/dashboard/settings", // Settings
-        ];
-        return allowedRoutes.includes(item.path);
-      });
-    }
-
-    // For other employee types (Full-time, Part-time, etc.), show all routes
-    return allMenuItems;
-  };
-
-  const menuItems = getFilteredMenuItems();
-
-  // Check if current route is allowed for the employee
-  const isRouteAllowed = (path) => {
-    if (!employee) return true;
-
-    if (employee.employeeType === "Intern") {
-      const allowedRoutes = [
-        "/employee/dashboard",
-        "/employee/dashboard/attendance",
-        "/employee/dashboard/leaverequest",
-        "/employee/dashboard/leadmanagement",
-        "/employee/dashboard/expense",
-        "/employee/dashboard/my/tasks",
-        "/employee/dashboard/settings",
-      ];
-
-      // Handle nested routes
-      if (path.startsWith("/employee/dashboard")) {
-        return allowedRoutes.some(allowedPath =>
-          path === allowedPath || path.startsWith(allowedPath + "/")
-        );
-      }
-
-      return allowedRoutes.includes(path);
-    }
-
-    return true; // All routes allowed for non-interns
-  };
-
-  // Redirect if trying to access unauthorized route
-  useEffect(() => {
-    if (employee && !isRouteAllowed(location.pathname)) {
-      navigate("/employee/dashboard", { replace: true });
-    }
-  }, [location.pathname, employee, navigate]);
-
-  // Check authentication and redirect if needed
-  if (!localStorage.getItem("employeeToken")) {
-    return <Navigate to="/employee/login" replace />;
-  }
-
-  // Show unauthorized message if intern tries to access restricted pages
-  const isIntern = employee?.employeeType === "Intern";
-  const currentRoute = menuItems.find(i => i.path === location.pathname);
-  const isRestrictedRoute = !currentRoute && location.pathname !== "/employee/dashboard";
+  if (!localStorage.getItem("employeeToken")) return <Navigate to="/employee/login" replace />;
+  if (!allowed) return <Navigate to={BASE} replace />;
 
   return (
-    <div className="flex h-screen bg-gray-100">
-      {/* Sidebar */}
-      <aside className={`${sidebarOpen ? "w-64" : "w-20"} bg-gray-800 text-white transition-all duration-300 flex flex-col`}>
-        <div className="p-4 flex items-center justify-between">
-          {sidebarOpen && (
-            <div>
-              <h2 className="text-xl font-bold">Employee Portal</h2>
-              {isIntern && (
-                <p className="text-xs text-yellow-300 mt-1">Intern Mode</p>
-              )}
-            </div>
-          )}
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-2 rounded-lg hover:bg-gray-700 transition-colors text-xl"
-          >
-            {sidebarOpen ? "◀" : "▶"}
-          </button>
-        </div>
+    <div className="min-h-screen bg-slate-50">
+      <Toaster position="top-right" toastOptions={{ className: "text-sm", duration: 3500 }} />
 
-        <nav className="mt-4 flex-1 overflow-y-auto">
-          {menuItems.map(item => (
-            <Link
-              key={item.path}
-              to={item.path}
-              className={`flex items-center p-4 hover:bg-gray-700 transition-colors ${location.pathname === item.path ? "bg-gray-900 border-r-4 border-purple-500" : ""
-                }`}
-            >
-              <span className="text-xl mr-3">{item.icon}</span>
-              {sidebarOpen && <span className="text-base">{item.label}</span>}
-            </Link>
-          ))}
-        </nav>
-
-        {sidebarOpen && employee && (
-          <div className="p-4 border-t border-gray-700 bg-gray-900 text-sm">
-            <div className="flex justify-between items-start">
-              <div>
-                <p className="font-semibold truncate">{employee.name}</p>
-                <p className="text-gray-400 text-xs truncate">{employee.position}</p>
-                <p className="text-gray-400 text-xs">
-                  {employee.department === 1 ? "Sales" :
-                    employee.department === 2 ? "Marketing" :
-                      employee.department === 3 ? "Development" : "Other"}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className={`text-xs ${employee.status === "Active" ? "text-green-400" : "text-red-400"}`}>
-                  ● {employee.status}
-                </p>
-                <p className={`text-xs mt-1 ${employee.employeeType === "Intern" ? "text-yellow-400" : "text-blue-400"}`}>
-                  {employee.employeeType}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200 bg-white lg:block">
+        <SidebarNav groups={groups} employee={employee} isIntern={isIntern} />
       </aside>
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-white shadow-sm border-b border-gray-200">
-          <div className="flex items-center justify-between p-4">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-800">
-                {currentRoute?.label || "Employee Dashboard"}
-              </h1>
-              {isIntern && (
-                <p className="text-sm text-gray-500">Intern Access Mode</p>
-              )}
-            </div>
-            <div className="flex items-center space-x-4">
-              {employee && (
-                <div className="text-right">
-                  <p className="text-gray-700 font-medium">{employee.name}</p>
-                  <div className="flex items-center gap-2">
-                    <p className="text-gray-500 text-sm">{employee.position}</p>
-                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${employee.employeeType === "Intern" ? "bg-yellow-100 text-yellow-800" : "bg-blue-100 text-blue-800"}`}>
-                      {employee.employeeType}
-                    </span>
-                  </div>
-                </div>
-              )}
-              <button
-                onClick={handleLogout}
-                className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg transition-colors font-medium"
-              >
-                Logout
-              </button>
-            </div>
+      {/* Mobile drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div className="absolute inset-0 bg-slate-900/40" onClick={() => setDrawerOpen(false)} aria-hidden />
+          <aside className="relative h-full w-72 max-w-[85vw] bg-white shadow-xl">
+            <button
+              onClick={() => setDrawerOpen(false)}
+              className="absolute right-3 top-4 rounded-md p-1.5 text-slate-400 hover:bg-slate-100"
+              aria-label="Close menu"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <SidebarNav groups={groups} employee={employee} isIntern={isIntern} onNavigate={() => setDrawerOpen(false)} />
+          </aside>
+        </div>
+      )}
+
+      <div className="lg:pl-64">
+        {/* Top bar */}
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur sm:px-6">
+          <button
+            onClick={() => setDrawerOpen(true)}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 lg:hidden"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            {employee?.internshipStatus && employee.internshipStatus !== "Ongoing" && (
+              <span className="text-xs text-slate-500">Internship {employee.internshipStatus.toLowerCase()}</span>
+            )}
           </div>
+          <NotificationBell />
+          <AccountMenu employee={employee} onLogout={handleLogout} />
         </header>
 
-        <main className="flex-1 overflow-y-auto p-6 bg-gray-50">
-          {isRestrictedRoute ? (
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center">
-              <div className="w-16 h-16 bg-yellow-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <svg className="w-8 h-8 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-              </div>
-              <h2 className="text-2xl font-bold text-gray-800 mb-2">Access Restricted</h2>
-              <p className="text-gray-600 mb-6">
-                As an intern, you don't have permission to access this page.
-              </p>
-              <Link
-                to="/employee/dashboard"
-                className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded-lg transition-colors font-medium inline-block"
-              >
-                Go to Dashboard
-              </Link>
-            </div>
-          ) : (
-            <Routes>
-              <Route index element={<EmployeeData />} />
-
-              {/* Only render these routes if employee is not an intern or if route is allowed */}
-              {!isIntern && (
-                <>
-                  <Route path="students" element={<StudentAttendance />} />
-                  {/* <Route path="courses" element={<CourseManagement />} /> */}
-                  <Route path="QRstudentattendance" element={<QRStudentAttendance />} />
-                </>
-              )}
-
-              {/* Always render these routes (allowed for interns) */}
-              <Route path="attendance" element={<EmployeeAttendance />} />
-              <Route path="leaverequest" element={<LeaveApplicationForm />} />
-              <Route path="leadmanagement" element={<LeadManagement />} />
-              <Route path="task" element={<TaskTracker />} />
-              <Route path="expense" element={<Expense />} />
-              <Route path="my/tasks" element={<EmployeeTasks />} />
-              <Route path="settings" element={<EmployeeSettings />} />
-
-              {/* Redirect any unauthorized routes */}
-              <Route path="*" element={<Navigate to="/employee/dashboard" replace />} />
-            </Routes>
-          )}
+        <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 lg:pb-10">
+          <Routes>
+            <Route index element={<InternOverview />} />
+            <Route path="my/tasks" element={<MyTasks />} />
+            <Route path="submissions" element={<MySubmissions />} />
+            <Route path="attendance" element={<InternAttendance />} />
+            <Route path="performance" element={<Performance />} />
+            <Route path="announcements" element={<Announcements />} />
+            <Route path="profile" element={<Profile />} />
+            <Route path="settings" element={<Navigate to={`${BASE}/profile`} replace />} />
+            <Route path="task" element={<Navigate to={`${BASE}/my/tasks`} replace />} />
+            <Route path="leaverequest" element={<LeaveApplicationForm />} />
+            <Route path="leadmanagement" element={<LeadManagement />} />
+            <Route path="expense" element={<Expense />} />
+            {!isIntern && (
+              <>
+                <Route path="students" element={<StudentAttendance />} />
+                <Route path="QRstudentattendance" element={<QRStudentAttendance />} />
+              </>
+            )}
+            <Route path="*" element={<Navigate to={BASE} replace />} />
+          </Routes>
         </main>
       </div>
+
+      {/* Mobile bottom navigation */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label="Quick">
+        <ul className="grid grid-cols-4">
+          {MOBILE_TABS.map((t) => (
+            <li key={t.to}>
+              <NavLink
+                to={t.to ? `${BASE}/${t.to}` : BASE}
+                end={t.end}
+                className={({ isActive }) =>
+                  `flex h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${isActive ? "text-violet-700" : "text-slate-500"}`
+                }
+              >
+                <t.icon className="h-5 w-5" />
+                {t.label}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 };

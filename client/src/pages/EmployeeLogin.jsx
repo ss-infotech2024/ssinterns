@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { API_ORIGIN } from "../config/api";
 import { useNavigate, Link } from "react-router-dom";
 
 const EmployeeLogin = () => {
@@ -41,7 +42,7 @@ const EmployeeLogin = () => {
     }
 
     try {
-      const res = await fetch("https://ssinternsbacknedv2.onrender.com/api/employee/login", {
+      const res = await fetch(`${API_ORIGIN}/api/employee/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ identifier, password }),

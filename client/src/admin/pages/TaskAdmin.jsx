@@ -8,7 +8,21 @@ import {
 } from "lucide-react";
 import { toast, Toaster } from "react-hot-toast";
 
-const API_URL = "https://ssinternsbacknedv2.onrender.com/api";
+import { API_BASE as API_URL } from "../../config/api";
+import { DEPARTMENTS } from "../../constants/departments";
+
+// All task endpoints are admin-protected; send the admin token with every call
+const authHeaders = (json = false) => ({
+    ...(json ? { "Content-Type": "application/json" } : {}),
+    Authorization: `Bearer ${localStorage.getItem("adminToken") || ""}`,
+});
+const deptName = (id) => DEPARTMENTS.find(d => d.id === Number(id))?.name || id || "—";
+const REVIEW_COLORS = {
+    Submitted: "bg-violet-50 text-violet-700 border border-violet-200",
+    Approved:  "bg-emerald-50 text-emerald-700 border border-emerald-200",
+    Rejected:  "bg-rose-50 text-rose-700 border border-rose-200",
+};
+const REVIEW_LABEL = { Submitted: "Awaiting review", Approved: "Approved", Rejected: "Changes requested" };
 
 /* ─────────────────────────────────────────────────────────────────────────────
    OPTIMIZED CACHE with longer TTL and pre-fetch support
@@ -105,28 +119,19 @@ const normalise = (task, emp) => ({
    OPTIMIZED FETCH - Parallel requests with Promise.all for speed
 ───────────────────────────────────────────────────────────────────────────── */
 async function fetchAllDataOptimized(signal) {
-    // Fetch employees first
-    const empRes = await fetch(`${API_URL}/employee/get/employee`, { signal });
-    if (!empRes.ok) throw new Error(`Employees: ${empRes.status}`);
+    const [empRes, taskRes] = await Promise.all([
+        fetch(`${API_URL}/employee/get/employee`, { signal, headers: authHeaders() }),
+        fetch(`${API_URL}/employee/admin/tasks?limit=1000`, { signal, headers: authHeaders() }),
+    ]);
+    if (!empRes.ok) throw new Error(`Interns: ${empRes.status}`);
+    if (!taskRes.ok) throw new Error(`Tasks: ${taskRes.status}`);
     const empJson = await empRes.json();
-    const employees = empJson.employees || empJson || [];
-    if (!employees.length) throw new Error("No employees found");
+    const taskJson = await taskRes.json();
+    const employees = empJson.employees || [];
 
-    // Fetch all task data in parallel
-    const taskPromises = employees.map(emp =>
-        fetch(`${API_URL}/employee/${emp._id}/tasks`, { signal })
-            .then(r => r.ok ? r.json() : null)
-            .then(d => {
-                const tasks = d?.employee?.tasks?.map(t => normalise(t, emp)) || [];
-                return tasks;
-            })
-            .catch(() => [])
-    );
-
-    const results = await Promise.all(taskPromises);
-    const allTasks = results.flat();
+    const allTasks = (taskJson.tasks || []).map(t => normalise(t, null));
     allTasks.sort((a, b) => new Date(b.lastUpdated || b.createdAt || 0) - new Date(a.lastUpdated || a.createdAt || 0));
-    
+
     CACHE.set(employees, allTasks);
     return { employees, tasks: allTasks };
 }
@@ -252,7 +257,11 @@ export default function TaskAdmin() {
     });
     const [sort, setSort] = useState({ key: "lastUpdated", dir: "desc" });
 
-    const EMPTY = { title: "", description: "", type: "Daily", priority: "medium", progress: 0, employeeId: "", dueDate: "", notes: "" };
+    const EMPTY = { title: "", description: "", requirements: "", type: "Daily", priority: "medium", employeeIds: [], dueDate: "", notes: "" };
+    const [assigneeSearch, setAssigneeSearch] = useState("");
+    const [savingTask, setSavingTask] = useState(false);
+    const [reviewFeedback, setReviewFeedback] = useState("");
+    const [reviewing, setReviewing] = useState(null);
     const [newTask, setNewTask] = useState(EMPTY);
 
     /* ── OPTIMIZED DATA LOADER - Loads everything in parallel ── */
@@ -320,7 +329,8 @@ export default function TaskAdmin() {
             if (filters.employee && emp?._id !== filters.employee) return false;
             
             // Status filter
-            if (filters.status && task.status?.toLowerCase() !== filters.status) return false;
+            if (filters.status === "review") { if (task.reviewStatus !== "Submitted") return false; }
+            else if (filters.status && task.status?.toLowerCase() !== filters.status) return false;
             
             // Priority filter
             if (filters.priority && task.priority !== filters.priority) return false;
@@ -349,7 +359,7 @@ export default function TaskAdmin() {
                         if (targetDate.getMonth() !== now.getMonth() || targetDate.getFullYear() !== now.getFullYear()) return false;
                         break;
                     case "overdue":
-                        if (!task.dueDate || new Date(task.dueDate) >= now || task.status === "completed") return false;
+                        if (!task.dueDate || new Date(task.dueDate) >= now || task.status?.toLowerCase() === "completed") return false;
                         break;
                     case "upcoming":
                         if (!task.dueDate || new Date(task.dueDate) <= now) return false;
@@ -399,7 +409,8 @@ export default function TaskAdmin() {
             completed: tasks.filter(t => t.status?.toLowerCase() === "completed").length,
             inProgress: tasks.filter(t => t.status?.toLowerCase() === "in progress").length,
             pending: tasks.filter(t => t.status?.toLowerCase() === "pending").length,
-            overdue: tasks.filter(t => t.dueDate && new Date(t.dueDate) < now && t.status !== "completed").length,
+            overdue: tasks.filter(t => t.dueDate && new Date(t.dueDate) < now && t.status?.toLowerCase() !== "completed").length,
+            review: tasks.filter(t => t.reviewStatus === "Submitted").length,
             today: tasks.filter(t => {
                 const date = t.dueDate ? new Date(t.dueDate) : new Date(t.createdAt);
                 return date.toDateString() === now.toDateString();
@@ -434,32 +445,61 @@ export default function TaskAdmin() {
             toast.error("Title is required");
             return;
         }
-        if (!newTask.employeeId) {
-            toast.error("Please select an employee");
+        if (!newTask.employeeIds.length) {
+            toast.error("Select at least one intern");
             return;
         }
-        
+
+        setSavingTask(true);
         try {
-            const response = await fetch(`${API_URL}/employee/task`, {
+            const response = await fetch(`${API_URL}/employee/admin/tasks`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(newTask)
+                headers: authHeaders(true),
+                body: JSON.stringify({ ...newTask, dueDate: newTask.dueDate || undefined })
             });
-            
+
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || "Failed to add task");
-            
-            const employee = employees.find(e => e._id === newTask.employeeId);
-            const enrichedTask = normalise(data.task, employee);
-            
-            setTasks(prev => [enrichedTask, ...prev]);
+
+            const created = (data.tasks || []).map(t => normalise(t, null));
+            setTasks(prev => [...created, ...prev]);
             CACHE.bust(); // Invalidate cache
-            
+
             setNewTask(EMPTY);
+            setAssigneeSearch("");
             setShowAddTask(false);
-            toast.success("Task added successfully!");
+            toast.success(data.message || "Task assigned");
         } catch (err) {
             toast.error(err.message);
+        } finally {
+            setSavingTask(false);
+        }
+    };
+
+    const handleReview = async (task, decision) => {
+        if (decision === "reject" && !reviewFeedback.trim()) {
+            toast.error("Add feedback so the intern knows what to change");
+            return;
+        }
+        setReviewing(decision);
+        try {
+            const response = await fetch(`${API_URL}/employee/admin/tasks/${task._id}/review`, {
+                method: "PATCH",
+                headers: authHeaders(true),
+                body: JSON.stringify({ decision, feedback: reviewFeedback })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || "Review failed");
+            const updated = normalise(data.task, null);
+            setTasks(prev => prev.map(t => (t._id === task._id ? updated : t)));
+            setSelectedTask(updated);
+            setReviewFeedback("");
+            CACHE.bust();
+            toast.success(data.message);
+        } catch (err) {
+            toast.error(err.message);
+        } finally {
+            setReviewing(null);
         }
     };
 
@@ -467,16 +507,16 @@ export default function TaskAdmin() {
         try {
             const response = await fetch(`${API_URL}/employee/task/${taskId}`, {
                 method: "PATCH",
-                headers: { "Content-Type": "application/json" },
+                headers: authHeaders(true),
                 body: JSON.stringify(updates)
             });
             
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || "Failed to update");
             
-            setTasks(prev => prev.map(task => 
-                task._id === taskId 
-                    ? { ...task, ...updates, lastUpdated: new Date().toISOString() }
+            setTasks(prev => prev.map(task =>
+                task._id === taskId
+                    ? { ...task, ...data.task, employeeId: task.employeeId, lastUpdated: new Date().toISOString() }
                     : task
             ));
             CACHE.bust();
@@ -492,7 +532,8 @@ export default function TaskAdmin() {
         
         try {
             const response = await fetch(`${API_URL}/employee/task/${taskId}`, {
-                method: "DELETE"
+                method: "DELETE",
+                headers: authHeaders()
             });
             
             if (!response.ok) throw new Error("Failed to delete");
@@ -642,7 +683,7 @@ export default function TaskAdmin() {
                                         <div>
                                             <p className="text-sm font-semibold text-gray-900">{selectedTask.employeeId.name}</p>
                                             <p className="text-xs text-gray-500">{selectedTask.employeeId.email}</p>
-                                            <p className="text-xs text-gray-400">{selectedTask.employeeId.position} · {selectedTask.employeeId.department}</p>
+                                            <p className="text-xs text-gray-400">{selectedTask.employeeId.position} · {deptName(selectedTask.employeeId.department)}</p>
                                         </div>
                                     </div>
                                 </div>
@@ -671,6 +712,61 @@ export default function TaskAdmin() {
                                 <div><p className="text-xs font-semibold text-gray-400 uppercase mb-1">Last Updated</p><p className="text-sm">{fmt(selectedTask.lastUpdated, true)}</p></div>
                                 <div><p className="text-xs font-semibold text-gray-400 uppercase mb-1">Completed At</p><p className="text-sm">{fmt(selectedTask.completedAt, true)}</p></div>
                             </div>
+                            {selectedTask.requirements && (
+                                <div>
+                                    <p className="text-xs font-semibold text-gray-400 uppercase mb-1">What to submit</p>
+                                    <p className="text-sm text-gray-700 bg-gray-50 rounded-xl p-3 whitespace-pre-wrap">{selectedTask.requirements}</p>
+                                </div>
+                            )}
+                            {selectedTask.reviewStatus && selectedTask.reviewStatus !== "Not Submitted" && (
+                                <div className="flex items-center gap-2">
+                                    <p className="text-xs font-semibold text-gray-400 uppercase">Review</p>
+                                    <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${REVIEW_COLORS[selectedTask.reviewStatus]}`}>{REVIEW_LABEL[selectedTask.reviewStatus]}</span>
+                                </div>
+                            )}
+                            {selectedTask.submissions?.length > 0 && (
+                                <div>
+                                    <p className="text-xs font-semibold text-gray-400 uppercase mb-2">Submissions ({selectedTask.submissions.length})</p>
+                                    <ol className="space-y-2">
+                                        {[...selectedTask.submissions].reverse().map((sub, i) => (
+                                            <li key={sub._id || i} className="border border-gray-100 rounded-xl p-3 text-sm">
+                                                <div className="flex justify-between gap-2 text-xs text-gray-500">
+                                                    <span>Attempt {selectedTask.submissions.length - i} · {fmt(sub.submittedAt, true)}</span>
+                                                    <span className={`px-2 py-0.5 rounded-full ${REVIEW_COLORS[sub.reviewStatus] || ""}`}>{REVIEW_LABEL[sub.reviewStatus] || sub.reviewStatus}</span>
+                                                </div>
+                                                {sub.text && <p className="mt-2 text-gray-700 whitespace-pre-wrap break-words">{sub.text}</p>}
+                                                {sub.link && <a href={sub.link} target="_blank" rel="noopener noreferrer" className="mt-1 block truncate text-violet-600 hover:underline">{sub.link}</a>}
+                                                {sub.feedback && <p className="mt-2 text-xs text-gray-600 bg-gray-50 rounded-lg p-2"><b>Feedback:</b> {sub.feedback}</p>}
+                                            </li>
+                                        ))}
+                                    </ol>
+                                </div>
+                            )}
+                            {selectedTask.reviewStatus === "Submitted" && (
+                                <div className="border border-violet-200 bg-violet-50/50 rounded-xl p-3 space-y-2">
+                                    <p className="text-sm font-semibold text-gray-900">Review this submission</p>
+                                    <textarea
+                                        rows={3}
+                                        value={reviewFeedback}
+                                        onChange={e => setReviewFeedback(e.target.value)}
+                                        placeholder="Feedback for the intern (required when requesting changes)"
+                                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-violet-400 resize-none"
+                                        maxLength={2000}
+                                    />
+                                    <div className="flex flex-wrap gap-2">
+                                        <button
+                                            onClick={() => handleReview(selectedTask, "approve")}
+                                            disabled={!!reviewing}
+                                            className="px-4 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-60"
+                                        >{reviewing === "approve" ? "Approving…" : "Approve"}</button>
+                                        <button
+                                            onClick={() => handleReview(selectedTask, "reject")}
+                                            disabled={!!reviewing}
+                                            className="px-4 py-2 text-sm font-medium border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg disabled:opacity-60"
+                                        >{reviewing === "reject" ? "Sending…" : "Request changes"}</button>
+                                    </div>
+                                </div>
+                            )}
                             {selectedTask.notes && (
                                 <div>
                                     <p className="text-xs font-semibold text-gray-400 uppercase mb-1">Notes</p>
@@ -679,7 +775,7 @@ export default function TaskAdmin() {
                             )}
                         </div>
                         <div className="px-5 py-3.5 border-t border-gray-100 flex justify-end">
-                            <button onClick={() => setShowTaskDetails(false)} className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100">
+                            <button onClick={() => { setShowTaskDetails(false); setReviewFeedback(""); }} className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100">
                                 Close
                             </button>
                         </div>
@@ -692,7 +788,7 @@ export default function TaskAdmin() {
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                     <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
                         <div className="sticky top-0 bg-white border-b border-gray-100 px-5 py-3.5 flex justify-between items-center">
-                            <h3 className="text-lg font-semibold text-gray-800">Add New Task</h3>
+                            <h3 className="text-lg font-semibold text-gray-800">Assign Task</h3>
                             <button onClick={() => setShowAddTask(false)} className="p-1.5 rounded-lg hover:bg-gray-100">
                                 <X className="w-5 h-5 text-gray-400" />
                             </button>
@@ -712,16 +808,54 @@ export default function TaskAdmin() {
                                 onChange={e => setNewTask(prev => ({ ...prev, description: e.target.value }))}
                                 className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-400 resize-none"
                             />
-                            <select
-                                value={newTask.employeeId}
-                                onChange={e => setNewTask(prev => ({ ...prev, employeeId: e.target.value }))}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-400 bg-white"
-                            >
-                                <option value="">Select Employee *</option>
-                                {employees.map(emp => (
-                                    <option key={emp._id} value={emp._id}>{emp.name} ({emp.department})</option>
-                                ))}
-                            </select>
+                            <textarea
+                                rows={2}
+                                placeholder="What should the intern submit? (e.g. GitHub link, screenshots)"
+                                value={newTask.requirements}
+                                onChange={e => setNewTask(prev => ({ ...prev, requirements: e.target.value }))}
+                                className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-400 resize-none"
+                            />
+                            <div className="border border-gray-200 rounded-xl">
+                                <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-gray-100">
+                                    <span className="text-xs font-medium text-gray-600">Assign to * <span className="text-gray-400">({newTask.employeeIds.length} selected)</span></span>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const active = employees.filter(e => e.status === "Active").map(e => e._id);
+                                            setNewTask(prev => ({ ...prev, employeeIds: prev.employeeIds.length === active.length ? [] : active }));
+                                        }}
+                                        className="text-xs text-violet-600 hover:text-violet-700"
+                                    >{newTask.employeeIds.length && newTask.employeeIds.length === employees.filter(e => e.status === "Active").length ? "Clear" : "All active"}</button>
+                                </div>
+                                <input
+                                    type="search"
+                                    placeholder="Search interns"
+                                    value={assigneeSearch}
+                                    onChange={e => setAssigneeSearch(e.target.value)}
+                                    className="w-full px-3 py-2 text-sm border-b border-gray-100 focus:outline-none"
+                                />
+                                <div className="max-h-40 overflow-y-auto py-1">
+                                    {employees
+                                        .filter(emp => emp.status === "Active" && emp.name?.toLowerCase().includes(assigneeSearch.toLowerCase()))
+                                        .map(emp => (
+                                            <label key={emp._id} className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    className="accent-violet-600"
+                                                    checked={newTask.employeeIds.includes(emp._id)}
+                                                    onChange={e => setNewTask(prev => ({
+                                                        ...prev,
+                                                        employeeIds: e.target.checked
+                                                            ? [...prev.employeeIds, emp._id]
+                                                            : prev.employeeIds.filter(id => id !== emp._id)
+                                                    }))}
+                                                />
+                                                <span className="truncate">{emp.name}</span>
+                                                <span className="ml-auto text-xs text-gray-400">{deptName(emp.department)}</span>
+                                            </label>
+                                        ))}
+                                </div>
+                            </div>
                             <div className="grid grid-cols-2 gap-3">
                                 <select
                                     value={newTask.type}
@@ -748,20 +882,6 @@ export default function TaskAdmin() {
                                 onChange={e => setNewTask(prev => ({ ...prev, dueDate: e.target.value }))}
                                 className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-violet-400"
                             />
-                            <div>
-                                <div className="flex justify-between text-xs text-gray-500 mb-1.5">
-                                    <span>Progress</span>
-                                    <span>{newTask.progress}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max="100"
-                                    value={newTask.progress}
-                                    onChange={e => setNewTask(prev => ({ ...prev, progress: parseInt(e.target.value) }))}
-                                    className="w-full accent-violet-500"
-                                />
-                            </div>
                             <textarea
                                 rows={2}
                                 placeholder="Notes (optional)"
@@ -774,8 +894,8 @@ export default function TaskAdmin() {
                             <button onClick={() => setShowAddTask(false)} className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100">
                                 Cancel
                             </button>
-                            <button onClick={handleAddTask} className="px-5 py-2 text-sm font-medium bg-violet-600 hover:bg-violet-700 text-white rounded-xl">
-                                Add Task
+                            <button onClick={handleAddTask} disabled={savingTask} className="px-5 py-2 text-sm font-medium bg-violet-600 hover:bg-violet-700 text-white rounded-xl disabled:opacity-60">
+                                {savingTask ? "Assigning…" : newTask.employeeIds.length > 1 ? `Assign to ${newTask.employeeIds.length} interns` : "Assign Task"}
                             </button>
                         </div>
                     </div>
@@ -862,10 +982,13 @@ export default function TaskAdmin() {
                                     <div className="text-xl font-semibold text-teal-600">{stats.today}</div>
                                     <div className="text-xs text-gray-500">Today</div>
                                 </div>
-                                <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
-                                    <div className="text-xl font-semibold text-indigo-600">{stats.thisWeek}</div>
-                                    <div className="text-xs text-gray-500">This Week</div>
-                                </div>
+                                <button
+                                    onClick={() => setFilters(prev => ({ ...prev, status: prev.status === "review" ? "" : "review" }))}
+                                    className={`text-left bg-white rounded-xl border shadow-sm p-4 transition-colors ${filters.status === "review" ? "border-violet-400 ring-2 ring-violet-100" : "border-gray-100 hover:border-violet-200"}`}
+                                >
+                                    <div className="text-xl font-semibold text-violet-600">{stats.review}</div>
+                                    <div className="text-xs text-gray-500">Awaiting review</div>
+                                </button>
                             </>
                         )}
                     </div>
@@ -904,7 +1027,7 @@ export default function TaskAdmin() {
                             >
                                 <option value="">All Employees</option>
                                 {employees.map(emp => (
-                                    <option key={emp._id} value={emp._id}>{emp.name} — {emp.department}</option>
+                                    <option key={emp._id} value={emp._id}>{emp.name} — {deptName(emp.department)}</option>
                                 ))}
                             </select>
                             <select
@@ -913,6 +1036,7 @@ export default function TaskAdmin() {
                                 className="px-3 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-violet-400 bg-gray-50"
                             >
                                 <option value="">All Status</option>
+                                <option value="review">Awaiting review</option>
                                 {["pending", "in progress", "completed", "on hold"].map(status => (
                                     <option key={status} value={status}>{cap(status)}</option>
                                 ))}
@@ -1050,7 +1174,7 @@ export default function TaskAdmin() {
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex gap-3 text-[11px] text-gray-400">
-                                                                    <span className="flex items-center gap-1"><Building className="w-3 h-3" /> {task.employeeId.department || "—"}</span>
+                                                                    <span className="flex items-center gap-1"><Building className="w-3 h-3" /> {deptName(task.employeeId.department)}</span>
                                                                     <span className="flex items-center gap-1"><Briefcase className="w-3 h-3" /> {task.employeeId.position || "—"}</span>
                                                                 </div>
                                                             </>
@@ -1069,6 +1193,9 @@ export default function TaskAdmin() {
                                                             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium ${STATUS_COLORS[task.status?.toLowerCase()]}`}>
                                                                 {STATUS_ICONS[task.status?.toLowerCase()]} {cap(task.status)}
                                                             </span>
+                                                            {task.reviewStatus && task.reviewStatus !== "Not Submitted" && (
+                                                                <><br /><span className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-medium ${REVIEW_COLORS[task.reviewStatus]}`}>{REVIEW_LABEL[task.reviewStatus]}</span></>
+                                                            )}
                                                             <br />
                                                             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium ${PRIORITY_COLORS[task.priority]}`}>
                                                                 {PRIORITY_ICONS[task.priority]} {cap(task.priority)}
@@ -1116,10 +1243,10 @@ export default function TaskAdmin() {
                                                                         }}
                                                                         className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 w-full text-left"
                                                                     >
-                                                                        <Eye className="w-4 h-4" /> View Details
+                                                                        <Eye className="w-4 h-4" /> {task.reviewStatus === "Submitted" ? "Review submission" : "View Details"}
                                                                     </button>
                                                                     <button
-                                                                        onClick={() => handleUpdateTask(task._id, { status: "completed", progress: 100 })}
+                                                                        onClick={() => handleUpdateTask(task._id, { status: "Completed", progress: 100 })}
                                                                         className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 w-full text-left"
                                                                     >
                                                                         <CheckCircle className="w-4 h-4 text-emerald-500" /> Mark Complete

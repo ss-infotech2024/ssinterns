@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { API_ORIGIN } from "../../config/api";
 
 // === ALL SVG ICONS ===
 const ClientIcon = ({ className = "w-5 h-5" }) => (
@@ -63,7 +64,7 @@ const ClientManagement = () => {
     );
   }
 
-  const API_BASE = "https://ssinternsbacknedv2.onrender.com/api/clients";
+  const API_BASE = `${API_ORIGIN}/api/clients`;
 
   const [clients, setClients] = useState([]);
   const [stats, setStats] = useState({ total: 0, active: 0, vip: 0, totalValue: 0, totalProjects: 0, avgProjects: 0 });

@@ -51,7 +51,7 @@ initCounter();
 const app = express();
 
 // Parse JSON
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 // -------------------- CORS CONFIG --------------------
 const allowedOrigins = [
@@ -106,7 +106,8 @@ if (process.env.NODE_ENV === "production") {
 
   app.use(express.static(frontendPath));
 
-  app.get("*", (req, res) => {
+  // Express 5 needs a named wildcard ("*" alone throws at startup)
+  app.get("/{*splat}", (req, res) => {
     res.sendFile(path.join(frontendPath, "index.html"));
   });
 }

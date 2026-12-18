@@ -1,7 +1,11 @@
 import express from 'express';
 import Student from '../models/student.model.js'
+import { protect, adminOnly } from '../middleware/auth.js';
 
 const router = express.Router();
+
+// Admin only (was public): holds students' contact and fee details
+router.use(protect, adminOnly);
 
 // Get all students
 router.get('/', async (req, res) => {

@@ -1,11 +1,12 @@
 import React, { useState } from "react";
+import { API_ORIGIN } from "../config/api";
 import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { DEPARTMENTS } from "../constants/departments";
 
 // Public page opened from the admin's Intern QR. It only submits the form —
 // it never stores a token or reaches any other part of the portal.
-const REGISTER_URL = "https://ssinternsbacknedv2.onrender.com/api/employee/register/intern";
+const REGISTER_URL = `${API_ORIGIN}/api/employee/register/intern`;
 
 const today = () => new Date().toISOString().split("T")[0];
 

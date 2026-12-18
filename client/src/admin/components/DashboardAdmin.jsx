@@ -11,9 +11,9 @@ import ClientManagement from "../pages/ClientManagement";
 import { PiSignOut, PiCaretDown, PiList, PiSidebarSimple, PiX } from "react-icons/pi";
 import { IoLocationSharp, IoPeople } from "react-icons/io5";
 import { GiExitDoor, GiMoneyStack, GiProgression } from "react-icons/gi";
-import { MdDashboard, MdSchool, MdSettings } from "react-icons/md";
+import { MdDashboard, MdSchool } from "react-icons/md";
 import { FaUsers, FaProjectDiagram, FaCalendarCheck, FaTasks } from "react-icons/fa";
-import { TbReportAnalytics } from "react-icons/tb";
+import { HiOutlineSpeakerphone } from "react-icons/hi";
 
 // Import your components
 import StudentManagement from "../pages/StudentManagement";
@@ -22,7 +22,8 @@ import CourseManagement from "../pages/CourseManagement";
 import AttendanceManagement from "../pages/AttendanceManagement";
 import ProjectManagement from "../pages/ProjectManagement";
 import LeadInsensitiveManagement from "../pages/LeadInsensitiveManagement";
-import Dashboard from "../pages/Dashboard ";
+import InternDashboard from "../pages/InternDashboard";
+import AnnouncementsAdmin from "../pages/AnnouncementsAdmin";
 import ExpenseManagement from "../pages/ExpenseManagement";
 import EmployeeLiveStatus from "../pages/EmployeeLiveStatus";
 import AdminLeaveDashboard from "../pages/AdminLeaveDashboard";
@@ -36,6 +37,7 @@ const menuItems = [
   { path: "employees", label: "Interns", icon: FaUsers },
   // { path: "student-management", label: "Students", icon: GiGraduateCap },
   { path: "monitoring-task", label: "Tasks", icon: FaTasks },
+  { path: "announcements", label: "Announcements", icon: HiOutlineSpeakerphone },
   { path: "employeeLiveStatus", label: "Live Status", icon: IoLocationSharp },
   { path: "employeeLeaveStatus", label: "Leave Requests", icon: GiExitDoor },
   { path: "project-management", label: "Projects", icon: FaProjectDiagram },
@@ -44,8 +46,6 @@ const menuItems = [
   { path: "leadinsensitivemanagement", label: "Leads", icon: GiProgression },
   { path: "courses", label: "Courses", icon: MdSchool },
   { path: "attendance", label: "Attendance", icon: FaCalendarCheck },
-  { path: "reports", label: "Analytics", icon: TbReportAnalytics },
-  { path: "settings", label: "Settings", icon: MdSettings },
 ];
 
 // Routes that exist but are not in the sidebar still deserve a proper title
@@ -64,23 +64,6 @@ const readCollapsed = () => {
     return false;
   }
 };
-
-/* ----------  PLACEHOLDER PAGE (existing "coming soon" routes)  ---------- */
-const PlaceholderPage = ({ icon: Icon, title, description }) => (
-  <div className="admin-page">
-    <div>
-      <h1 className="admin-page-title">{title}</h1>
-      <p className="admin-page-subtitle">{description}</p>
-    </div>
-    <div className="admin-card admin-empty">
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
-        <Icon className="h-5 w-5" />
-      </div>
-      <p className="text-sm font-medium text-slate-700">Coming soon</p>
-      <p className="mt-1 max-w-sm text-sm text-slate-500">This section is not available yet.</p>
-    </div>
-  </div>
-);
 
 /* ----------  MAIN DASHBOARD LAYOUT  ---------- */
 const DashboardAdmin = () => {
@@ -331,7 +314,8 @@ const DashboardAdmin = () => {
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1440px] p-4 sm:p-5 lg:p-6">
             <Routes>
-              <Route index element={<Dashboard />} />
+              <Route index element={<InternDashboard />} />
+              <Route path="announcements" element={<AnnouncementsAdmin />} />
               <Route path="student-management" element={<StudentManagement />} />
               <Route path="employees" element={<EmployeeManagement />} />
               <Route path="monitoring-task" element={<TaskAdmin />} />
@@ -343,20 +327,6 @@ const DashboardAdmin = () => {
               <Route path="employeeLiveStatus" element={<EmployeeLiveStatus />} />
               <Route path="employeeLeaveStatus" element={<AdminLeaveDashboard />} />
               <Route path="leadinsensitivemanagement" element={<LeadInsensitiveManagement />} />
-              <Route path="reports" element={
-                <PlaceholderPage
-                  icon={TbReportAnalytics}
-                  title="Analytics Dashboard"
-                  description="Advanced analytics and reports coming soon..."
-                />
-              } />
-              <Route path="settings" element={
-                <PlaceholderPage
-                  icon={MdSettings}
-                  title="System Settings"
-                  description="Configure your system settings here..."
-                />
-              } />
               <Route path="*" element={<Navigate to="." replace />} />
             </Routes>
 

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { API_ORIGIN } from "../config/api";
 import { useNavigate, Link } from "react-router-dom";
 
 const AdminLogin = () => {
@@ -22,7 +23,7 @@ const AdminLogin = () => {
 
     try {
       // Vite proxy → /api/admin/login → https://ssinternsbacknedv2.onrender.com/api/admin/login
-      const res = await fetch("https://ssinternsbacknedv2.onrender.com/api/admin/login", {
+      const res = await fetch(`${API_ORIGIN}/api/admin/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { API_ORIGIN } from "../../config/api";
 import toast, { Toaster } from "react-hot-toast";
 import axios from "axios";
 
 const api = axios.create({
-  baseURL: "https://ssinternsbacknedv2.onrender.com/api",
+  baseURL: `${API_ORIGIN}/api`,
 });
 
 // Add token to every request

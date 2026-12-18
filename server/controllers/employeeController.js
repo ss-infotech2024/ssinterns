@@ -2,6 +2,14 @@ import Employee from "../models/employeeModel.js";
 import Attendance from "../models/attendenceModel.js";
 import Task from "../models/taskModel.js";
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
+import { startOfMonth } from "date-fns";
+import { computeTaskStats, computeAttendanceStats, performanceScore } from "../utils/internMetrics.js";
+import { notify, assignTaskAdmin } from "./internController.js";
+
+const TASK_TYPES = ["Daily", "Weekly", "Monthly", "Project"];
+const PRIORITIES = ["low", "medium", "high", "urgent"];
+const TASK_STATUSES = ["Pending", "In Progress", "Completed", "On Hold"];
 
 // Password encryption utilities
 const encryptPassword = (password) => {
@@ -21,22 +29,22 @@ const decryptPassword = (encryptedPassword) => {
 // ---------------------------------------------------------------------
 const recalculateMetrics = async (employeeId) => {
   try {
-    const totalDaysAttended = await Attendance.countDocuments({
-      employee: employeeId,
-      clockIn: { $exists: true },
-      clockOut: { $exists: true }
+    const employee = await Employee.findById(employeeId).select("joiningDate internshipEndDate createdAt").lean();
+    if (!employee) return;
+    const now = new Date();
+    const [tasks, records] = await Promise.all([
+      Task.find({ employeeId }).select("status reviewStatus dueDate submissions assignedBy").lean(),
+      Attendance.find({ employeeId }).select("date status hoursWorked").lean()
+    ]);
+    const taskStats = computeTaskStats(tasks, now);
+    const att = computeAttendanceStats(records, {
+      from: employee.joiningDate || employee.createdAt, to: now,
+      joiningDate: employee.joiningDate, endDate: employee.internshipEndDate
     });
-
-    const totalTasks = await Task.countDocuments({ assignedTo: employeeId });
-    const completedTasks = await Task.countDocuments({
-      assignedTo: employeeId,
-      status: "Completed"
-    });
-    const taskCompletionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
     await Employee.findByIdAndUpdate(employeeId, {
-      attendance: totalDaysAttended,
-      performance: taskCompletionRate
+      attendance: att.percentage ?? 0,
+      performance: performanceScore(taskStats.completionRate, att.percentage)
     });
   } catch (error) {
     console.error("Error recalculating metrics:", error);
@@ -113,9 +121,10 @@ export const login = async (req, res) => {
         performance: updatedEmployee.performance,
         attendance: updatedEmployee.attendance,
         status: updatedEmployee.status,
-        salary: updatedEmployee.salary,
-        pendingSalary: updatedEmployee.pendingSalary,
-        paidSalary: updatedEmployee.paidSalary
+        joiningDate: updatedEmployee.joiningDate,
+        internshipEndDate: updatedEmployee.internshipEndDate,
+        internshipStatus: updatedEmployee.internshipStatus || "Ongoing",
+        batch: updatedEmployee.batch || ""
       },
     });
   } catch (err) {
@@ -135,39 +144,43 @@ export const getAll = async (req, res) => {
   try {
     const employees = await Employee.find({})
       .select('-password')
+      .sort({ createdAt: -1 })
       .lean();
 
-    const employeesWithDetails = await Promise.all(
-      employees.map(async (emp) => {
-        const tasks = await Task.find({ assignedTo: emp._id });
-        const attendance = await Attendance.find({ employee: emp._id })
-          .sort({ date: -1 })
-          .limit(30);
+    const now = new Date();
+    const monthStart = startOfMonth(now);
+    const [tasks, monthAttendance] = await Promise.all([
+      Task.find({}).select("employeeId status reviewStatus dueDate submissions assignedBy").lean(),
+      Attendance.find({ date: { $gte: monthStart } }).select("employeeId date status hoursWorked").lean()
+    ]);
 
-        const completedTasks = tasks.filter(task => task.status === "Completed").length;
-        const taskCompletion = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
+    const group = (rows) => rows.reduce((m, r) => {
+      const k = String(r.employeeId);
+      (m[k] ||= []).push(r);
+      return m;
+    }, {});
+    const tasksBy = group(tasks);
+    const attBy = group(monthAttendance);
 
-        const now = new Date();
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-        const monthlyAttendance = await Attendance.find({
-          employee: emp._id,
-          date: { $gte: startOfMonth },
-          status: "Present"
-        });
-        const workingDays = 22;
-        const attendancePercentage = monthlyAttendance.length > 0 ?
-          Math.round((monthlyAttendance.length / workingDays) * 100) : 0;
-
-        return {
-          ...emp,
-          tasks,
-          attendance,
-          performance: taskCompletion,
-          attendancePercentage,
-          taskCompletion
-        };
-      })
-    );
+    const employeesWithDetails = employees.map((emp) => {
+      const k = String(emp._id);
+      const taskStats = computeTaskStats(tasksBy[k] || [], now);
+      const att = computeAttendanceStats(attBy[k] || [], {
+        from: monthStart, to: now, joiningDate: emp.joiningDate, endDate: emp.internshipEndDate
+      });
+      return {
+        ...emp,
+        performance: performanceScore(taskStats.completionRate, att.percentage),
+        attendancePercentage: att.percentage ?? 0,
+        taskCompletion: taskStats.completionRate,
+        taskStats: {
+          total: taskStats.total,
+          completed: taskStats.completed,
+          inReview: taskStats.inReview,
+          overdue: taskStats.overdue
+        }
+      };
+    });
 
     res.json({
       success: true,
@@ -178,8 +191,7 @@ export const getAll = async (req, res) => {
     console.error("Get all employees error:", err);
     res.status(500).json({
       success: false,
-      message: "Server error",
-      error: err.message
+      message: "Server error"
     });
   }
 };
@@ -191,9 +203,11 @@ export const createEmployee = async (req, res) => {
   const {
     name, email, phone, department, position, salary, joiningDate,
     status = "Active", employeeType = "Employee", loginId, password,
+    internshipEndDate, batch,
   } = req.body;
 
-  if (!name || !email || !department || !position || !salary || !joiningDate || !loginId || !password) {
+  const missingSalary = salary === undefined || salary === null || salary === "";
+  if (!name || !email || !department || !position || missingSalary || !joiningDate || !loginId || !password) {
     return res.status(400).json({
       success: false,
       message: "All required fields must be provided"
@@ -228,6 +242,8 @@ export const createEmployee = async (req, res) => {
       password: encryptedPassword,
       pendingSalary: Number(salary),
       paidSalary: 0,
+      ...(internshipEndDate ? { internshipEndDate: new Date(internshipEndDate) } : {}),
+      ...(batch?.trim() ? { batch: batch.trim() } : {}),
     });
 
     const employeeResponse = employee.toObject();
@@ -385,7 +401,8 @@ export const batchCreateEmployees = async (req, res) => {
       } = emp;
 
       // Check required fields
-      if (!name || !email || !department || !position || !salary || !joiningDate || !loginId || !password) {
+      const missingSalary = salary === undefined || salary === null || salary === "";
+      if (!name || !email || !department || !position || missingSalary || !joiningDate || !loginId || !password) {
         errors.push(`Employee ${i + 1} (${name || 'No Name'}): Missing required fields`);
         continue;
       }
@@ -534,13 +551,11 @@ export const getEmployeeById = async (req, res) => {
     }
 
     const tasks = await Task.find({ employeeId: id });
-    const attendanceRecords = await Attendance.find({ employee: id });
-
     const completedTasks = tasks.filter(task => task.status === "Completed").length;
     const taskCompletionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
     const totalDaysAttended = await Attendance.countDocuments({
-      employee: id,
+      employeeId: id,
       clockIn: { $exists: true },
       clockOut: { $exists: true }
     });
@@ -548,7 +563,7 @@ export const getEmployeeById = async (req, res) => {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const currentMonthAttendance = await Attendance.countDocuments({
-      employee: id,
+      employeeId: id,
       date: { $gte: startOfMonth },
       status: "Present"
     });
@@ -558,10 +573,10 @@ export const getEmployeeById = async (req, res) => {
       .limit(5)
       .select('title status priority dueDate');
 
-    const recentAttendance = await Attendance.find({ employee: id })
+    const recentAttendance = await Attendance.find({ employeeId: id })
       .sort({ date: -1 })
       .limit(7)
-      .select('date clockIn clockOut status workingHours');
+      .select('date clockIn clockOut status hoursWorked');
 
     const employeeData = {
       _id: employee._id,
@@ -622,10 +637,22 @@ export const getEmployeeById = async (req, res) => {
 // ---------------------------------------------------------------------
 export const updateEmployee = async (req, res) => {
   const { id } = req.params;
-  const updates = { ...req.body };
+  const ALLOWED = [
+    "name", "email", "phone", "department", "position", "salary", "joiningDate", "status",
+    "employeeType", "loginId", "internshipEndDate", "internshipStatus", "batch"
+  ];
+  const updates = {};
+  for (const key of ALLOWED) {
+    if (req.body[key] !== undefined) updates[key] = req.body[key];
+  }
+  if (updates.internshipEndDate === "" || updates.internshipEndDate === null) {
+    delete updates.internshipEndDate;
+    updates.$unset = { internshipEndDate: 1 };
+  }
+  if (typeof updates.email === "string") updates.email = updates.email.trim().toLowerCase();
 
   try {
-    if (updates.salary) {
+    if (updates.salary !== undefined && updates.salary !== "") {
       const current = await Employee.findById(id);
       if (!current) {
         return res.status(404).json({
@@ -676,10 +703,13 @@ export const updateEmployee = async (req, res) => {
 export const deleteEmployee = async (req, res) => {
   const { id } = req.params;
   try {
-    await Attendance.deleteMany({ employee: id });
-    await Task.deleteMany({ assignedTo: id });
-
     const employee = await Employee.findByIdAndDelete(id);
+    if (employee) {
+      await Promise.all([
+        Attendance.deleteMany({ employeeId: id }),
+        Task.deleteMany({ employeeId: id })
+      ]);
+    }
     if (!employee) {
       return res.status(404).json({
         success: false,
@@ -758,7 +788,7 @@ export const resetPassword = async (req, res) => {
 export const changePassword = async (req, res) => {
   try {
     const { currentPassword, newPassword, confirmPassword } = req.body;
-    const employeeId = req.user?.id; // employee logged in from token
+    const employeeId = req.employee?._id; // set by protectEmployee
 
     // ---------------------- VALIDATION ----------------------
     if (!currentPassword || !newPassword || !confirmPassword) {
@@ -801,7 +831,7 @@ export const changePassword = async (req, res) => {
     }
 
     // ---------------------- CHECK CURRENT PASSWORD ----------------------
-    const isMatched = await bcrypt.compare(currentPassword, employee.password);
+    const isMatched = decryptPassword(employee.password) === currentPassword;
 
     if (!isMatched) {
       return res.status(401).json({
@@ -811,8 +841,14 @@ export const changePassword = async (req, res) => {
     }
 
     // ---------------------- UPDATE PASSWORD ----------------------
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-    employee.password = hashedPassword;
+    if (currentPassword === newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be different from the current one."
+      });
+    }
+
+    employee.password = encryptPassword(newPassword);
     await employee.save();
 
     return res.status(200).json({
@@ -871,62 +907,108 @@ export const getEmployeePassword = async (req, res) => {
 // ---------------------------------------------------------------------
 // TASK MANAGEMENT - ADD TASK FUNCTION
 // ---------------------------------------------------------------------
+// Interns create personal tasks for themselves. Admin calls (TaskAdmin) are
+// routed to the assignment flow so they get review + notifications.
 export const addTask = async (req, res) => {
   try {
-    // Assuming your protectEmployee middleware sets req.employee
-    const employeeId = req.employee?._id;   // or req.user._id — check your middleware!
+    if (req.isAdmin) return assignTaskAdmin(req, res);
 
+    const employeeId = req.employee?._id;   // from token, never from body
     if (!employeeId) {
       return res.status(401).json({ success: false, message: "Not authorized" });
     }
 
-    const { title, description, type, priority, dueDate, progress, status, notes } = req.body;
+    const { title, description, type, priority, dueDate, progress, notes } = req.body;
 
     if (!title?.trim()) {
       return res.status(400).json({ success: false, message: "Title is required" });
     }
+    if (type && !TASK_TYPES.includes(type)) {
+      return res.status(400).json({ success: false, message: "Invalid task type" });
+    }
+    if (priority && !PRIORITIES.includes(priority)) {
+      return res.status(400).json({ success: false, message: "Invalid priority" });
+    }
 
+    const pct = Math.min(100, Math.max(0, Number(progress) || 0));
     const task = await Task.create({
-      employeeId,           // from token, not body
-      title,
+      employeeId,
+      title: title.trim(),
       description: description || "",
       type: type || "Daily",
       priority: priority || "medium",
       dueDate: dueDate ? new Date(dueDate) : undefined,
-      progress: Number(progress) || 0,
-      status: status || "Pending",
+      progress: pct,
+      status: pct === 100 ? "Completed" : pct > 0 ? "In Progress" : "Pending",
+      completedAt: pct === 100 ? new Date() : undefined,
       notes: notes || "",
+      assignedBy: "self",
     });
 
     res.status(201).json({ success: true, task });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ success: false, message: error.message });
+    console.error("Add task error:", error);
+    res.status(500).json({ success: false, message: "Could not create task" });
   }
 };
 
+// Fields each role may change through PATCH /task/:id
+const ADMIN_TASK_FIELDS = ["title", "description", "requirements", "type", "priority", "dueDate", "status", "progress", "notes", "allowResubmission"];
+const INTERN_TASK_FIELDS = ["progress", "notes"];
+const INTERN_SELF_TASK_FIELDS = ["title", "description", "type", "priority", "dueDate", "progress", "status", "notes"];
+
 export const updateTask = async (req, res) => {
   const { id } = req.params;
-  const updates = req.body;
 
   try {
-    if (!id) {
-      return res.status(400).json({
-        success: false,
-        message: "Task ID is required"
-      });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid task ID format" });
     }
 
-    const updateData = {
-      ...updates,
-      lastUpdated: new Date()
-    };
+    const filter = req.isAdmin ? { _id: id } : { _id: id, employeeId: req.employee._id };
+    const existing = await Task.findOne(filter);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Task not found" });
+    }
 
-    if (updates.progress !== undefined) {
-      updateData.status = updates.progress === 100 ? "Completed" : "In Progress";
-      if (updates.progress === 100) {
-        updateData.completedAt = new Date();
+    const allowed = req.isAdmin
+      ? ADMIN_TASK_FIELDS
+      : existing.assignedBy === "admin" ? INTERN_TASK_FIELDS : INTERN_SELF_TASK_FIELDS;
+
+    const updateData = { lastUpdated: new Date() };
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) updateData[key] = req.body[key];
+    }
+    if (updateData.type && !TASK_TYPES.includes(updateData.type)) {
+      return res.status(400).json({ success: false, message: "Invalid task type" });
+    }
+    if (updateData.priority && !PRIORITIES.includes(updateData.priority)) {
+      return res.status(400).json({ success: false, message: "Invalid priority" });
+    }
+    if (typeof updateData.status === "string") {
+      // Older admin UI sends lowercase statuses ("completed", "in progress")
+      const match = TASK_STATUSES.find((st) => st.toLowerCase() === updateData.status.toLowerCase());
+      if (!match) return res.status(400).json({ success: false, message: "Invalid status" });
+      updateData.status = match;
+    }
+
+    const reviewed = existing.assignedBy === "admin" && !req.isAdmin;
+    if (updateData.progress !== undefined) {
+      const pct = Math.min(100, Math.max(0, Number(updateData.progress) || 0));
+      updateData.progress = pct;
+      // Interns can't self-complete admin-assigned work; that happens on approval
+      if (reviewed) {
+        if (pct === 100) updateData.progress = 99;
+        if (existing.status !== "Completed") updateData.status = pct > 0 ? "In Progress" : "Pending";
+      } else if (updateData.status === undefined) {
+        updateData.status = pct === 100 ? "Completed" : pct > 0 ? "In Progress" : "Pending";
       }
+    }
+    if (updateData.status === "Completed" && existing.status !== "Completed") {
+      updateData.completedAt = new Date();
+      updateData.progress = 100;
+    } else if (updateData.status && updateData.status !== "Completed") {
+      updateData.completedAt = null;
     }
 
     const task = await Task.findByIdAndUpdate(
@@ -935,11 +1017,16 @@ export const updateTask = async (req, res) => {
       { new: true, runValidators: true }
     ).populate('employeeId', 'name email');
 
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: "Task not found"
-      });
+    if (req.isAdmin && existing.assignedBy === "admin") {
+      const changed = ["title", "description", "requirements", "dueDate", "priority"].some((k) => req.body[k] !== undefined);
+      if (changed) {
+        await notify(existing.employeeId, {
+          type: "task_updated",
+          title: `Task updated: ${task.title}`,
+          message: "An admin updated the details of this task.",
+          link: "/employee/dashboard/my/tasks"
+        });
+      }
     }
 
     res.json({
@@ -951,17 +1038,13 @@ export const updateTask = async (req, res) => {
   } catch (err) {
     console.error("Update task error:", err);
 
-    if (err.name === 'CastError') {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid task ID format"
-      });
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({ success: false, message: err.message });
     }
 
     res.status(500).json({
       success: false,
-      message: "Server error",
-      error: err.message
+      message: "Server error"
     });
   }
 };
@@ -970,19 +1053,20 @@ export const deleteTask = async (req, res) => {
   const { id } = req.params;
 
   try {
-    if (!id) {
-      return res.status(400).json({
-        success: false,
-        message: "Task ID is required",
-      });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid task ID format" });
     }
 
-    const task = await Task.findByIdAndDelete(id);
+    // Interns may delete only their own personal tasks, never admin-assigned work
+    const filter = req.isAdmin
+      ? { _id: id }
+      : { _id: id, employeeId: req.employee._id, assignedBy: { $ne: "admin" } };
+    const task = await Task.findOneAndDelete(filter);
 
     if (!task) {
       return res.status(404).json({
         success: false,
-        message: "Task not found",
+        message: req.isAdmin ? "Task not found" : "Task not found or it was assigned by an admin",
       });
     }
 
@@ -996,18 +1080,9 @@ export const deleteTask = async (req, res) => {
     });
   } catch (err) {
     console.error("Delete task error:", err);
-
-    if (err.name === "CastError") {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid task ID format",
-      });
-    }
-
     res.status(500).json({
       success: false,
       message: "Server error",
-      error: err.message,
     });
   }
 };
@@ -1092,7 +1167,7 @@ export const getEmployeeAttendance = async (req, res) => {
     const { id } = req.params;
     const { startDate, endDate } = req.query;
 
-    let query = { employee: id };
+    let query = { employeeId: id };
 
     if (startDate && endDate) {
       query.date = {
@@ -1103,11 +1178,11 @@ export const getEmployeeAttendance = async (req, res) => {
 
     const attendance = await Attendance.find(query)
       .sort({ date: -1 })
-      .populate('employee', 'name email position department')
+      .populate('employeeId', 'name email position department')
       .limit(100);
 
     const totalDaysAttended = await Attendance.countDocuments({
-      employee: id,
+      employeeId: id,
       clockIn: { $exists: true },
       clockOut: { $exists: true }
     });
@@ -1117,7 +1192,7 @@ export const getEmployeeAttendance = async (req, res) => {
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
 
     const currentMonthDaysAttended = await Attendance.countDocuments({
-      employee: id,
+      employeeId: id,
       date: { $gte: startOfMonth, $lte: endOfMonth },
       clockIn: { $exists: true },
       clockOut: { $exists: true }
@@ -1174,7 +1249,7 @@ export const getEmployeePerformance = async (req, res) => {
       Math.round((completedTasks / totalTasks) * 100) : 0;
 
     const attendanceRecords = await Attendance.find({
-      employee: employeeId,
+      employeeId: employeeId,
       date: { $gte: thirtyDaysAgo }
     });
 
@@ -1271,7 +1346,6 @@ export const getCurrentEmployee = async (req, res) => {
 
     // Fetch tasks & attendance for this employee only
     const tasks = await Task.find({ employeeId: employee._id });
-    const attendanceRecords = await Attendance.find({ employee: employee._id });
 
     // Task analytics
     const completedTasks = tasks.filter(task =>
@@ -1283,7 +1357,7 @@ export const getCurrentEmployee = async (req, res) => {
 
     // Attendance analytics
     const totalDaysAttended = await Attendance.countDocuments({
-      employee: employee._id,
+      employeeId: employee._id,
       clockIn: { $exists: true },
       clockOut: { $exists: true }
     });
@@ -1292,7 +1366,7 @@ export const getCurrentEmployee = async (req, res) => {
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const currentMonthAttendance = await Attendance.countDocuments({
-      employee: employee._id,
+      employeeId: employee._id,
       date: { $gte: startOfMonth },
       status: "Present"
     });
@@ -1303,10 +1377,10 @@ export const getCurrentEmployee = async (req, res) => {
       .limit(5)
       .select("title status priority dueDate createdAt");
 
-    const recentAttendance = await Attendance.find({ employee: employee._id })
+    const recentAttendance = await Attendance.find({ employeeId: employee._id })
       .sort({ date: -1 })
       .limit(7)
-      .select("date clockIn clockOut status workingHours");
+      .select("date clockIn clockOut status hoursWorked");
 
     // Preparing response payload
     const employeeData = {
@@ -1320,10 +1394,10 @@ export const getCurrentEmployee = async (req, res) => {
       department: employee.department,
       employeeType: employee.employeeType,
       status: employee.status,
-      salary: employee.salary,
-      pendingSalary: employee.pendingSalary,
-      paidSalary: employee.paidSalary,
       joiningDate: employee.joiningDate,
+      internshipEndDate: employee.internshipEndDate,
+      internshipStatus: employee.internshipStatus || "Ongoing",
+      batch: employee.batch || "",
       performance: employee.performance,
       createdAt: employee.createdAt,
       updatedAt: employee.updatedAt,
@@ -1368,8 +1442,9 @@ export const getCurrentEmployee = async (req, res) => {
 // ---------------------------------------------------------------------
 export const updateProfile = async (req, res) => {
   try {
-    const { name, email, phone, department, position } = req.body;
-    const employeeId = req.user?.id;
+    // Department, position and internship fields are admin-managed
+    const { name, email, phone } = req.body;
+    const employeeId = req.employee?._id;
 
     // ----------- AUTH CHECK -----------
     if (!employeeId) {
@@ -1435,9 +1510,16 @@ export const updateProfile = async (req, res) => {
       updatedAt: new Date()
     };
 
-    if (phone?.trim()) updatedData.phone = phone.trim();
-    if (department?.trim()) updatedData.department = department.trim();
-    if (position?.trim()) updatedData.position = position.trim();
+    if (typeof phone === "string") {
+      const cleanPhone = phone.trim();
+      if (cleanPhone && !/^[+\d][\d\s-]{6,19}$/.test(cleanPhone)) {
+        return res.status(400).json({ success: false, message: "Invalid phone number" });
+      }
+      updatedData.phone = cleanPhone;
+    }
+    if (name.trim().length > 100) {
+      return res.status(400).json({ success: false, message: "Name is too long" });
+    }
 
     const updatedEmployee = await Employee.findByIdAndUpdate(
       employeeId,
@@ -1451,7 +1533,7 @@ export const updateProfile = async (req, res) => {
     const taskCompletionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
     const totalDaysAttended = await Attendance.countDocuments({
-      employee: employeeId,
+      employeeId,
       clockIn: { $exists: true },
       clockOut: { $exists: true }
     });
@@ -1468,6 +1550,12 @@ export const updateProfile = async (req, res) => {
         loginId: updatedEmployee.loginId,
         department: updatedEmployee.department,
         position: updatedEmployee.position,
+        employeeType: updatedEmployee.employeeType,
+        status: updatedEmployee.status,
+        joiningDate: updatedEmployee.joiningDate,
+        internshipEndDate: updatedEmployee.internshipEndDate,
+        internshipStatus: updatedEmployee.internshipStatus,
+        batch: updatedEmployee.batch,
         stats: {
           totalTasks: tasks.length,
           completedTasks,
@@ -1508,8 +1596,13 @@ export const updateProfile = async (req, res) => {
 };
 
 export const updateTaskByEmployee = async (req, res) => {
-  const { employeeId, taskId } = req.params;
-  const updates = req.body;
+  const { taskId } = req.params;
+  // Ownership comes from the token, not the URL
+  const employeeId = req.employee._id;
+  const updates = {};
+  for (const key of ["progress", "notes"]) {
+    if (req.body[key] !== undefined) updates[key] = req.body[key];
+  }
 
   try {
     if (!employeeId || !taskId) {
@@ -1526,6 +1619,10 @@ export const updateTaskByEmployee = async (req, res) => {
 
     // Auto-update status based on progress
     if (updates.progress !== undefined) {
+      updates.progress = Math.min(100, Math.max(0, Number(updates.progress) || 0));
+      const current = await Task.findOne({ _id: taskId, employeeId }).select("assignedBy");
+      if (current?.assignedBy === "admin" && updates.progress === 100) updates.progress = 99;
+      updateData.progress = updates.progress;
       if (updates.progress === 100) {
         updateData.status = "Completed";
         updateData.completedAt = new Date();

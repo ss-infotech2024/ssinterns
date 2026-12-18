@@ -21,7 +21,10 @@ export const isWithinAllowedRadius = (userLat, userLng) => {
   const officeLng = parseFloat(process.env.OFFICE_LNG);
   const maxDistance = parseFloat(process.env.ALLOWED_DISTANCE_METERS) || 200;
 
-  if (!userLat || !userLng || !officeLat || !officeLng) return false;
+  // Callers destructure { isAllowed, distance }, so always return that shape
+  if ([userLat, userLng, officeLat, officeLng].some((v) => typeof v !== "number" || Number.isNaN(v))) {
+    return { isAllowed: false, distance: null };
+  }
 
   const distance = haversineDistance(officeLat, officeLng, userLat, userLng);
   return { isAllowed: distance <= maxDistance, distance: Math.round(distance) };

@@ -24,7 +24,17 @@ const employeeSchema = new mongoose.Schema(
     performance: { type: Number, min: 0, max: 100, default: 0 },
     attendance: { type: Number, min: 0, max: 100, default: 0 },
     pendingSalary: { type: Number, default: 0 },
-    paidSalary: { type: Number, default: 0 }
+    paidSalary: { type: Number, default: 0 },
+
+    // ---- Internship tracking (added; optional so existing records stay valid) ----
+    // joiningDate is the internship start date
+    internshipEndDate: { type: Date },
+    internshipStatus: {
+      type: String,
+      enum: ["Ongoing", "Completed", "Discontinued"],
+      default: "Ongoing"
+    },
+    batch: { type: String, trim: true, maxlength: 100 }
   },
   {
     timestamps: true,

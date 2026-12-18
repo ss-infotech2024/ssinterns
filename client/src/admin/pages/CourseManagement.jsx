@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { API_ORIGIN } from "../../config/api";
 import { format, differenceInDays, isAfter, isBefore } from "date-fns";
 import {
   PlusIcon,
@@ -32,7 +33,7 @@ const courseAPI = {
       }
 
       console.log('Fetching courses from API...');
-      const response = await fetch('https://ssinternsbacknedv2.onrender.com/api/courses', {
+      const response = await fetch(`${API_ORIGIN}/api/courses`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -76,7 +77,7 @@ const courseAPI = {
         throw new Error('No authentication token found');
       }
 
-      const response = await fetch('https://ssinternsbacknedv2.onrender.com/api/courses', {
+      const response = await fetch(`${API_ORIGIN}/api/courses`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
@@ -116,7 +117,7 @@ const courseAPI = {
 
   updateCourse: async (courseId, courseData) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}`, {
       method: 'PUT',
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -135,7 +136,7 @@ const courseAPI = {
 
   deleteCourse: async (courseId) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}`, {
       method: 'DELETE',
       headers: {
         'Authorization': `Bearer ${token}`
@@ -152,7 +153,7 @@ const courseAPI = {
 
   addStudent: async (courseId, studentData) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}/students`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}/students`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -171,7 +172,7 @@ const courseAPI = {
 
   updateStudent: async (courseId, studentId, studentData) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}/students/${studentId}`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}/students/${studentId}`, {
       method: 'PUT',
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -190,7 +191,7 @@ const courseAPI = {
 
   deleteStudent: async (courseId, studentId) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}/students/${studentId}`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}/students/${studentId}`, {
       method: 'DELETE',
       headers: {
         'Authorization': `Bearer ${token}`
@@ -207,7 +208,7 @@ const courseAPI = {
 
   updateReminder: async (courseId, studentId, reminderMessage) => {
     const token = localStorage.getItem('adminToken');
-    const response = await fetch(`https://ssinternsbacknedv2.onrender.com/api/courses/${courseId}/students/${studentId}/reminder`, {
+    const response = await fetch(`${API_ORIGIN}/api/courses/${courseId}/students/${studentId}/reminder`, {
       method: 'PATCH',
       headers: {
         'Authorization': `Bearer ${token}`,

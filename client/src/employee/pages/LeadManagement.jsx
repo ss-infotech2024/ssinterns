@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { API_ORIGIN } from "../../config/api";
 import { format } from 'date-fns';
 import {
   Plus, Search, Phone, Mail, CheckCircle, XCircle, Trash2,
@@ -6,7 +7,7 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'react-hot-toast';
 
-const API_URL = 'https://ssinternsbacknedv2.onrender.com/api/lead';
+const API_URL = `${API_ORIGIN}/api/lead`;
 
 const LeadManagement = () => {
   const [leads, setLeads] = useState([]);

@@ -40,6 +40,13 @@ export const clockIn = async (req, res) => {
     /* 3️⃣ Verify Distance to Office */
     const { isAllowed, distance } = isWithinAllowedRadius(lat, lng);
 
+    if (!isAllowed && distance === null) {
+      return res.status(500).json({
+        success: false,
+        message: "Office location is not configured. Please contact the administrator.",
+      });
+    }
+
     if (!isAllowed) {
       return res.status(403).json({
         success: false,
@@ -81,9 +88,9 @@ export const clockIn = async (req, res) => {
 
     /* Update or create */
     if (existing) {
+      // Start a new session but keep hours from earlier sessions today
       existing.clockIn = new Date();
       existing.clockOut = null;
-      existing.hoursWorked = 0;
       existing.status = "Present";
       existing.location = locationData;
       existing.isManual = false;
@@ -134,7 +141,7 @@ export const clockOut = async (req, res) => {
       employeeId,
       date: { $gte: today.start, $lte: today.end },
       clockIn: { $exists: true },
-      clockOut: { $exists: false }
+      clockOut: null // matches both a missing field and an explicit null
     });
 
     if (!record) {
@@ -146,7 +153,7 @@ export const clockOut = async (req, res) => {
 
     /* Clock-out */
     record.clockOut = new Date();
-    record.hoursWorked = record.calculateHours();
+    record.hoursWorked = Math.round(((record.hoursWorked || 0) + record.calculateHours()) * 100) / 100;
 
     /* Update status based on hours */
     if (record.hoursWorked < 4) record.status = "Half Day";
@@ -178,7 +185,7 @@ export const getDailyAttendance = async (req, res) => {
     const target = date ? new Date(date) : new Date();
     const day = getDayRange(target);
 
-    const isAdmin = req.employee?.role === "admin"; // admin field in Employee model
+    const isAdmin = req.user?.role === "admin";
     const filter = isAdmin ? {} : { employeeId: req.employee._id };
     filter.date = { $gte: day.start, $lte: day.end };
 
@@ -206,8 +213,10 @@ export const getDailyAttendance = async (req, res) => {
 /* ------------------- HISTORY ------------------- */
 export const getAttendanceHistory = async (req, res) => {
   try {
-    const { startDate, endDate, status, employeeId: qId, page = 1, limit = 30 } = req.query;
-    const isAdmin = req.employee?.role === "admin";
+    const { startDate, endDate, status, employeeId: qId } = req.query;
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit) || 30));
+    const isAdmin = req.user?.role === "admin";
 
     const filter = isAdmin ? {} : { employeeId: req.employee._id };
     if (isAdmin && qId) filter.employeeId = qId;
@@ -288,10 +297,6 @@ export const getEmployeeAttendance = async (req, res) => {
   try {
     const { employeeId } = req.params;
     const { startDate, endDate, page = 1, limit = 30 } = req.query;
-    
-    console.log('Request params:', req.params);
-    console.log('Request employee:', req.employee);
-    console.log('Request user:', req.user);
     
     // Check authentication - try different possible locations for user data
     let authenticatedUser = req.employee || req.user;

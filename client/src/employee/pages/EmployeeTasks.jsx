@@ -1,501 +1,473 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { format } from "date-fns";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { toast } from "react-hot-toast";
 import {
-  Plus,
-  Edit,
-  Trash2,
-  Clock,
-  AlertCircle,
-  Calendar,
-  RefreshCw,
-  X,
-  Loader2,
+  Plus, Search, ListChecks, Calendar, Flag, Link2, Pencil, Trash2, Send, MessageSquareWarning, UserCog, User,
+  ChevronLeft, ChevronRight, History, ExternalLink,
 } from "lucide-react";
-import { toast, Toaster } from "react-hot-toast";
+import { format } from "date-fns";
+import { internFetch } from "../../config/api";
+import {
+  PageHeader, Card, Button, Badge, Skeleton, EmptyState, ErrorState, Tabs, Drawer, Modal, ConfirmDialog, Field,
+  inputClass, ProgressBar,
+} from "../ui";
+import { taskBucket, taskState, PRIORITY, fmtDue, fmtDate, fmtRelative, canSubmit, isTaskCompleted } from "../lib/format";
 
-const API_BASE = "https://ssinternsbacknedv2.onrender.com/api/employee";
+const PAGE_SIZE = 12;
+const EMPTY_FORM = { title: "", description: "", type: "Daily", priority: "medium", dueDate: "", notes: "" };
 
-const EmployeeTasks = () => {
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [currentTask, setCurrentTask] = useState(null);
+const TAB_DEFS = [
+  { value: "active", label: "Active", test: (b) => !["completed", "in_review"].includes(b) },
+  { value: "today", label: "Today", test: (b) => b === "today" },
+  { value: "upcoming", label: "Upcoming", test: (b) => b === "upcoming" },
+  { value: "overdue", label: "Overdue", test: (b) => b === "overdue" },
+  { value: "in_review", label: "In review", test: (b) => b === "in_review" },
+  { value: "completed", label: "Completed", test: (b) => b === "completed" },
+];
 
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    type: "Daily",
-    priority: "medium",
-    dueDate: "",
-    progress: 0,
-    status: "Pending",
-    notes: "",
-  });
+/* ---------------- Submission form ---------------- */
+export const SubmitForm = ({ task, onSubmitted }) => {
+  const [text, setText] = useState("");
+  const [link, setLink] = useState("");
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
 
-  const navigate = useNavigate();
-  const token = localStorage.getItem("employeeToken");
-
-  useEffect(() => {
-    if (!token) {
-      toast.error("Please login first");
-      navigate("/employee/login", { replace: true });
-    }
-  }, [token, navigate]);
-
-  const fetchTasks = useCallback(async () => {
-    if (!token) return;
-
-    setLoading(true);
-
-    try {
-      const res = await fetch(`${API_BASE}/my/tasks`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to load your tasks");
-      }
-
-      // Handle different possible response shapes
-      const taskList = Array.isArray(data)
-        ? data
-        : data.data || data.tasks || [];
-
-      setTasks(taskList);
-    } catch (err) {
-      console.error("Fetch tasks error:", err);
-      toast.error(err.message || "Could not load tasks");
-      setTasks([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    if (token) fetchTasks();
-  }, [token, fetchTasks]);
-
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const resetForm = () => {
-    setForm({
-      title: "",
-      description: "",
-      type: "Daily",
-      priority: "medium",
-      dueDate: "",
-      progress: 0,
-      status: "Pending",
-      notes: "",
-    });
-    setIsEditing(false);
-    setCurrentTask(null);
-  };
-
-  const openCreateModal = () => {
-    resetForm();
-    setModalOpen(true);
-  };
-
-  const openEditModal = (task) => {
-    setIsEditing(true);
-    setCurrentTask(task);
-    setForm({
-      title: task.title || "",
-      description: task.description || "",
-      type: task.type || "Daily",
-      priority: task.priority || "medium",
-      dueDate: task.dueDate ? format(new Date(task.dueDate), "yyyy-MM-dd") : "",
-      progress: Number(task.progress) || 0,
-      status: task.status || "Pending",
-      notes: task.notes || "",
-    });
-    setModalOpen(true);
-  };
-
-  const handleSubmit = async (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!form.title.trim()) {
-      toast.error("Title is required");
-      return;
-    }
+    const next = {};
+    if (!text.trim() && !link.trim()) next.text = "Describe what you did or add a link to your work.";
+    if (link.trim() && !/^https?:\/\/\S+\.\S+/.test(link.trim())) next.link = "Use a full link starting with https://";
+    setErrors(next);
+    if (Object.keys(next).length) return;
 
+    setSaving(true);
     try {
-      const url = isEditing
-        ? `${API_BASE}/task/${currentTask._id}`
-        : `${API_BASE}/task`;
-
-      const method = isEditing ? "PATCH" : "POST";
-
-      const body = { ...form };
-      if (form.dueDate) {
-        body.dueDate = new Date(form.dueDate).toISOString();
-      }
-
-      const res = await fetch(url, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.message || `Failed to ${isEditing ? "update" : "create"} task`);
-      }
-
-      toast.success(isEditing ? "Task updated successfully" : "Task created successfully");
-      setModalOpen(false);
-      resetForm();
-      fetchTasks();
+      const res = await internFetch(`/employee/my/tasks/${task._id}/submit`, { method: "POST", body: { text, link } });
+      toast.success(res.message || "Submitted");
+      setText("");
+      setLink("");
+      onSubmitted(res.task);
     } catch (err) {
-      toast.error(err.message || "Operation failed");
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this task?")) return;
-
-    try {
-      const res = await fetch(`${API_BASE}/task/${id}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || "Failed to delete task");
-
-      toast.success("Task deleted successfully");
-      fetchTasks();
-    } catch (err) {
-      toast.error(err.message || "Could not delete task");
-    }
-  };
-
-  const getPriorityColor = (priority) => {
-    const colors = {
-      low: "bg-green-100 text-green-800 border-green-300",
-      medium: "bg-blue-100 text-blue-800 border-blue-300",
-      high: "bg-orange-100 text-orange-800 border-orange-300",
-      urgent: "bg-red-100 text-red-800 border-red-300",
-    };
-    return colors[(priority || "medium").toLowerCase()] || "bg-gray-100 text-gray-800";
-  };
-
-  const getStatusColor = (status) => {
-    const colors = {
-      pending: "bg-yellow-100 text-yellow-800 border-yellow-300",
-      "in progress": "bg-blue-100 text-blue-800 border-blue-300",
-      completed: "bg-green-100 text-green-800 border-green-300",
-      "on hold": "bg-purple-100 text-purple-800 border-purple-300",
-    };
-    return colors[(status || "pending").toLowerCase()] || "bg-gray-100 text-gray-700";
-  };
-
-  const formatDueDate = (date) => {
-    if (!date) return "—";
-    try {
-      return format(new Date(date), "dd MMM yyyy");
-    } catch {
-      return "Invalid date";
-    }
-  };
-
-  if (!token) return null;
-
+  const isResubmit = task.reviewStatus === "Rejected";
   return (
-    <>
-      <Toaster position="top-right" />
-
-      <div className="min-h-screen bg-gray-50 pb-12">
-        <div className="max-w-6xl mx-auto p-6 space-y-8">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <Calendar className="w-8 h-8 text-indigo-600" />
-              <h1 className="text-2xl font-bold text-gray-800">My Tasks</h1>
-            </div>
-            <button
-              onClick={openCreateModal}
-              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition shadow-sm font-medium"
-            >
-              <Plus className="w-5 h-5" />
-              Add New Task
-            </button>
-          </div>
-
-          {/* Tasks List */}
-          <div className="bg-white rounded-xl shadow-sm border overflow-hidden">
-            <div className="px-6 py-5 border-b bg-gray-50 flex justify-between items-center">
-              <h2 className="text-xl font-semibold text-gray-800">Your Tasks</h2>
-              <button
-                onClick={fetchTasks}
-                disabled={loading}
-                className="flex items-center gap-2 text-indigo-600 hover:bg-indigo-50 px-4 py-2 rounded-lg transition disabled:opacity-50"
-              >
-                <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
-            </div>
-
-            {loading ? (
-              <div className="p-16 text-center text-gray-500">
-                <Loader2 className="w-12 h-12 animate-spin mx-auto text-indigo-600" />
-                <p className="mt-4">Loading your tasks...</p>
-              </div>
-            ) : tasks.length === 0 ? (
-              <div className="p-16 text-center text-gray-500">
-                <AlertCircle className="w-16 h-16 mx-auto mb-4 opacity-40" />
-                <p className="text-lg">No tasks yet</p>
-                <button
-                  onClick={openCreateModal}
-                  className="mt-4 text-indigo-600 hover:underline font-medium"
-                >
-                  Create your first task →
-                </button>
-              </div>
-            ) : (
-              <div className="divide-y divide-gray-100">
-                {tasks.map((task) => (
-                  <div
-                    key={task._id}
-                    className="p-6 hover:bg-gray-50 transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div className="flex-1 space-y-2">
-                      <div className="flex items-start justify-between">
-                        <h3 className="font-medium text-gray-900 text-lg">{task.title}</h3>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => openEditModal(task)}
-                            className="text-indigo-600 hover:text-indigo-800 p-1 rounded hover:bg-indigo-50 transition"
-                            title="Edit task"
-                          >
-                            <Edit className="w-5 h-5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(task._id)}
-                            className="text-red-600 hover:text-red-800 p-1 rounded hover:bg-red-50 transition"
-                            title="Delete task"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {task.description && (
-                        <p className="text-gray-600 text-sm line-clamp-2">{task.description}</p>
-                      )}
-
-                      <div className="flex flex-wrap gap-3 text-sm">
-                        <span className="inline-flex items-center gap-1 text-gray-600">
-                          <Clock className="w-4 h-4" />
-                          {task.type || "—"}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${getPriorityColor(
-                            task.priority
-                          )}`}
-                        >
-                          {task.priority || "medium"}
-                        </span>
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${getStatusColor(
-                            task.status
-                          )}`}
-                        >
-                          {task.status || "Pending"}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-gray-600">
-                          <Calendar className="w-4 h-4" />
-                          {formatDueDate(task.dueDate)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-3 mt-3">
-                        <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
-                          <div
-                            className="bg-indigo-600 h-2.5 rounded-full transition-all duration-500"
-                            style={{ width: `${Number(task.progress) || 0}%` }}
-                          />
-                        </div>
-                        <span className="text-sm font-medium text-gray-700 min-w-[3.5rem] text-right">
-                          {Number(task.progress) || 0}%
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Create/Edit Modal */}
-        {modalOpen && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-              <div className="p-6 border-b flex justify-between items-center sticky top-0 bg-white z-10">
-                <h2 className="text-xl font-bold text-gray-800">
-                  {isEditing ? "Edit Task" : "Create New Task"}
-                </h2>
-                <button
-                  onClick={() => setModalOpen(false)}
-                  className="text-gray-500 hover:text-gray-800 rounded-full p-1 hover:bg-gray-100 transition"
-                >
-                  <X className="w-6 h-6" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSubmit} className="p-6 space-y-5">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Title <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="title"
-                    value={form.title}
-                    onChange={handleInputChange}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    required
-                    placeholder="Enter task title"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                  <textarea
-                    name="description"
-                    value={form.description}
-                    onChange={handleInputChange}
-                    rows={3}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    placeholder="Describe the task..."
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-                    <select
-                      name="type"
-                      value={form.type}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    >
-                      <option value="Daily">Daily</option>
-                      <option value="Weekly">Weekly</option>
-                      <option value="Monthly">Monthly</option>
-                      <option value="Project">Project</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Priority</label>
-                    <select
-                      name="priority"
-                      value={form.priority}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                    <select
-                      name="status"
-                      value={form.status}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    >
-                      <option value="Pending">Pending</option>
-                      <option value="In Progress">In Progress</option>
-                      <option value="Completed">Completed</option>
-                      <option value="On Hold">On Hold</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Progress (%)</label>
-                    <input
-                      type="number"
-                      name="progress"
-                      min="0"
-                      max="100"
-                      value={form.progress}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                      placeholder="0-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Due Date</label>
-                    <input
-                      type="date"
-                      name="dueDate"
-                      value={form.dueDate}
-                      onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Notes</label>
-                  <textarea
-                    name="notes"
-                    value={form.notes}
-                    onChange={handleInputChange}
-                    rows={2}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition"
-                    placeholder="Additional notes..."
-                  />
-                </div>
-
-                <div className="flex justify-end gap-3 pt-5 border-t">
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    className="px-6 py-2.5 border border-gray-300 rounded-lg hover:bg-gray-100 transition font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-6 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 font-medium shadow-sm"
-                  >
-                    {isEditing ? "Update Task" : "Create Task"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+    <form onSubmit={submit} className="space-y-3 rounded-xl border border-slate-200 p-4" noValidate>
+      <div>
+        <p className="text-sm font-semibold text-slate-900">{isResubmit ? "Resubmit your work" : "Submit your work"}</p>
+        <p className="mt-0.5 text-xs text-slate-500">
+          {task.assignedBy === "admin" ? "Your coordinator will review it and leave feedback." : "Submitting marks this personal task as completed."}
+        </p>
       </div>
-    </>
+      <Field label="What did you do?" htmlFor="sub-text" error={errors.text}>
+        <textarea id="sub-text" rows={4} value={text} onChange={(e) => setText(e.target.value)} className={inputClass}
+          placeholder="Summarise your work, decisions, and anything the reviewer should know." maxLength={5000} />
+      </Field>
+      <Field label="Link to your work" htmlFor="sub-link" error={errors.link} hint="GitHub, Google Drive, Figma, deployed URL…">
+        <input id="sub-link" type="url" value={link} onChange={(e) => setLink(e.target.value)} className={inputClass} placeholder="https://" />
+      </Field>
+      <Button type="submit" icon={Send} loading={saving} className="w-full sm:w-auto">
+        {isResubmit ? "Resubmit for review" : task.assignedBy === "admin" ? "Submit for review" : "Submit & complete"}
+      </Button>
+    </form>
   );
 };
 
-export default EmployeeTasks;
+export const SubmissionHistory = ({ submissions = [] }) => {
+  if (!submissions.length) return null;
+  const tone = { Submitted: "violet", Approved: "green", Rejected: "red" };
+  return (
+    <div>
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-slate-400"><History className="h-3.5 w-3.5" /> Submission history</p>
+      <ol className="space-y-3">
+        {[...submissions].reverse().map((s, i) => (
+          <li key={s._id || i} className="rounded-lg border border-slate-200 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-500">Attempt {submissions.length - i} · {fmtDate(s.submittedAt, "d MMM yyyy, h:mm a")}</span>
+              <Badge tone={tone[s.reviewStatus] || "slate"}>{s.reviewStatus === "Submitted" ? "Awaiting review" : s.reviewStatus}</Badge>
+            </div>
+            {s.text && <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-700">{s.text}</p>}
+            {s.link && (
+              <a href={s.link} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex max-w-full items-center gap-1 truncate text-sm text-violet-700 hover:underline">
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{s.link}</span>
+              </a>
+            )}
+            {s.feedback && (
+              <div className="mt-2 rounded-md bg-slate-50 p-2 text-sm text-slate-700">
+                <span className="text-xs font-medium text-slate-500">Feedback: </span>{s.feedback}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+};
+
+/* ---------------- Task detail ---------------- */
+const TaskDetail = ({ task, onChange, onEdit, onDelete }) => {
+  const [progress, setProgress] = useState(task.progress || 0);
+  const [notes, setNotes] = useState(task.notes || "");
+  const [saving, setSaving] = useState(false);
+  const state = taskState(task);
+  const pr = PRIORITY[task.priority] || PRIORITY.medium;
+  const completed = isTaskCompleted(task);
+  const fromAdmin = task.assignedBy === "admin";
+
+  useEffect(() => {
+    setProgress(task.progress || 0);
+    setNotes(task.notes || "");
+  }, [task._id, task.progress, task.notes]);
+
+  const saveProgress = async () => {
+    setSaving(true);
+    try {
+      const res = await internFetch(`/employee/task/${task._id}`, { method: "PATCH", body: { progress: Number(progress), notes } });
+      toast.success("Progress saved");
+      onChange({ ...task, ...res.task, employeeId: task.employeeId });
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const maxProgress = fromAdmin ? 99 : 100;
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={state.tone}>{state.label}</Badge>
+        <Badge tone={pr.tone}><Flag className="h-3 w-3" />{pr.label}</Badge>
+        <Badge>{task.type}</Badge>
+        <Badge tone={fromAdmin ? "violet" : "slate"}>
+          {fromAdmin ? <UserCog className="h-3 w-3" /> : <User className="h-3 w-3" />}{fromAdmin ? "Assigned by coordinator" : "Personal task"}
+        </Badge>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-4 text-sm">
+        <div><dt className="text-xs text-slate-500">Due</dt><dd className={`mt-0.5 font-medium ${state.label === "Overdue" ? "text-rose-600" : "text-slate-800"}`}>{task.dueDate ? fmtDate(task.dueDate, "EEE, d MMM yyyy") : "No due date"}</dd></div>
+        <div><dt className="text-xs text-slate-500">Created</dt><dd className="mt-0.5 font-medium text-slate-800">{fmtDate(task.createdAt)}</dd></div>
+      </dl>
+
+      {task.reviewStatus === "Rejected" && task.feedback && (
+        <div className="flex gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
+          <MessageSquareWarning className="h-5 w-5 shrink-0 text-rose-600" />
+          <div>
+            <p className="text-sm font-medium text-rose-800">Changes requested</p>
+            <p className="mt-1 whitespace-pre-wrap text-sm text-rose-700">{task.feedback}</p>
+          </div>
+        </div>
+      )}
+      {task.reviewStatus === "Approved" && task.feedback && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          <p className="font-medium">Approved</p>
+          <p className="mt-1 whitespace-pre-wrap">{task.feedback}</p>
+        </div>
+      )}
+
+      <section>
+        <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-400">Description</p>
+        <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{task.description || "No description provided."}</p>
+      </section>
+
+      {task.requirements && (
+        <section>
+          <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-slate-400">What to submit</p>
+          <p className="whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">{task.requirements}</p>
+        </section>
+      )}
+
+      {!completed && task.reviewStatus !== "Submitted" && (
+        <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div className="flex items-center justify-between">
+            <label htmlFor="progress" className="text-sm font-semibold text-slate-900">Progress</label>
+            <span className="text-sm font-medium text-slate-700">{progress}%</span>
+          </div>
+          <input id="progress" type="range" min={0} max={maxProgress} step={5} value={Math.min(progress, maxProgress)}
+            onChange={(e) => setProgress(Number(e.target.value))} className="w-full accent-violet-600" />
+          {fromAdmin && <p className="text-xs text-slate-500">This task is completed when your submission is approved.</p>}
+          <Field label="Notes (only you and your coordinator see these)" htmlFor="notes">
+            <textarea id="notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} maxLength={2000} />
+          </Field>
+          <Button variant="secondary" size="sm" onClick={saveProgress} loading={saving}>Save progress</Button>
+        </section>
+      )}
+
+      {task.reviewStatus === "Submitted" && (
+        <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-800">
+          Submitted {fmtRelative(task.submittedAt)}. You'll be notified when it's reviewed.
+        </div>
+      )}
+
+      {canSubmit(task) && <SubmitForm task={task} onSubmitted={(t) => onChange({ ...task, ...t })} />}
+
+      <SubmissionHistory submissions={task.submissions} />
+
+      {!fromAdmin && !completed && (
+        <div className="flex gap-2 border-t border-slate-100 pt-4">
+          <Button variant="secondary" size="sm" icon={Pencil} onClick={() => onEdit(task)}>Edit</Button>
+          <Button variant="ghost" size="sm" icon={Trash2} className="text-rose-600 hover:bg-rose-50 hover:text-rose-700" onClick={() => onDelete(task)}>Delete</Button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ---------------- Page ---------------- */
+const MyTasks = () => {
+  const [tasks, setTasks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("active");
+  const [query, setQuery] = useState("");
+  const [priority, setPriority] = useState("all");
+  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await internFetch("/employee/my/tasks");
+      setTasks(res.data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const withBucket = useMemo(() => tasks.map((t) => ({ ...t, bucket: taskBucket(t) })), [tasks]);
+  const counts = useMemo(
+    () => Object.fromEntries(TAB_DEFS.map((d) => [d.value, withBucket.filter((t) => d.test(t.bucket)).length])),
+    [withBucket]
+  );
+
+  const filtered = useMemo(() => {
+    const def = TAB_DEFS.find((d) => d.value === tab);
+    const q = query.trim().toLowerCase();
+    const order = { overdue: 0, today: 1, upcoming: 2, in_review: 3, completed: 4 };
+    return withBucket
+      .filter((t) => def.test(t.bucket))
+      .filter((t) => priority === "all" || t.priority === priority)
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (tab === "completed") return new Date(b.completedAt || b.updatedAt) - new Date(a.completedAt || a.updatedAt);
+        const o = (order[a.bucket] ?? 9) - (order[b.bucket] ?? 9);
+        if (o) return o;
+        if (a.dueDate && b.dueDate) return new Date(a.dueDate) - new Date(b.dueDate);
+        if (a.dueDate) return -1;
+        if (b.dueDate) return 1;
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      });
+  }, [withBucket, tab, query, priority]);
+
+  useEffect(() => setPage(1), [tab, query, priority]);
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const openId = params.get("task");
+  const openTask = tasks.find((t) => t._id === openId);
+  const openDetail = (id) => setParams((p) => { p.set("task", id); return p; });
+  const closeDetail = () => setParams((p) => { p.delete("task"); return p; });
+
+  const updateLocal = (t) => setTasks((list) => list.map((x) => (x._id === t._id ? { ...x, ...t } : x)));
+
+  const openCreate = () => { setEditing(null); setForm(EMPTY_FORM); setFormError(""); setFormOpen(true); };
+  const openEdit = (t) => {
+    setEditing(t);
+    setForm({
+      title: t.title || "", description: t.description || "", type: t.type || "Daily", priority: t.priority || "medium",
+      dueDate: t.dueDate ? format(new Date(t.dueDate), "yyyy-MM-dd") : "", notes: t.notes || "",
+    });
+    setFormError("");
+    setFormOpen(true);
+  };
+
+  const saveTask = async (e) => {
+    e.preventDefault();
+    if (!form.title.trim()) { setFormError("Give the task a title."); return; }
+    setSaving(true);
+    try {
+      const body = { ...form, dueDate: form.dueDate || undefined };
+      if (editing) {
+        const res = await internFetch(`/employee/task/${editing._id}`, { method: "PATCH", body });
+        updateLocal(res.task);
+        toast.success("Task updated");
+      } else {
+        const res = await internFetch("/employee/task", { method: "POST", body });
+        setTasks((list) => [res.task, ...list]);
+        toast.success("Task created");
+      }
+      setFormOpen(false);
+    } catch (err) {
+      setFormError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await internFetch(`/employee/task/${toDelete._id}`, { method: "DELETE" });
+      setTasks((list) => list.filter((t) => t._id !== toDelete._id));
+      if (openId === toDelete._id) closeDetail();
+      toast.success("Task deleted");
+      setToDelete(null);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="My Tasks"
+        description="Everything assigned to you, plus your personal to-dos."
+        actions={<Button icon={Plus} onClick={openCreate}>Personal task</Button>}
+      />
+
+      <Tabs tabs={TAB_DEFS.map((d) => ({ value: d.value, label: d.label, count: counts[d.value] }))} value={tab} onChange={setTab} className="mb-4" />
+
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks"
+            className={`${inputClass} pl-9`} aria-label="Search tasks" />
+        </div>
+        <select value={priority} onChange={(e) => setPriority(e.target.value)} className={`${inputClass} sm:w-44`} aria-label="Filter by priority">
+          <option value="all">All priorities</option>
+          {Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
+      </div>
+
+      {error && !tasks.length ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : (
+        <Card>
+          {loading && !tasks.length ? (
+            <ul className="divide-y divide-slate-100">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <li key={i} className="flex items-center gap-4 px-5 py-4"><Skeleton className="h-4 flex-1" /><Skeleton className="h-5 w-20" /></li>
+              ))}
+            </ul>
+          ) : visible.length === 0 ? (
+            <EmptyState
+              icon={ListChecks}
+              title={query || priority !== "all" ? "No tasks match your filters" : tab === "completed" ? "No completed tasks yet" : "No tasks here"}
+              description={query || priority !== "all" ? "Try a different search or priority." : "New tasks from your coordinator will appear here."}
+            />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {visible.map((t) => {
+                const state = taskState(t);
+                const pr = PRIORITY[t.priority] || PRIORITY.medium;
+                return (
+                  <li key={t._id}>
+                    <button onClick={() => openDetail(t._id)} className="flex w-full flex-col gap-2 px-5 py-4 text-left transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-medium text-slate-900">{t.title}</p>
+                          {t.assignedBy !== "admin" && <span className="hidden text-[11px] text-slate-400 sm:inline">Personal</span>}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                          <span className={`inline-flex items-center gap-1 ${t.bucket === "overdue" ? "text-rose-600" : ""}`}><Calendar className="h-3.5 w-3.5" />{fmtDue(t.dueDate)}</span>
+                          <span>{t.type}</span>
+                          {t.submissions?.length > 0 && <span className="inline-flex items-center gap-1"><Link2 className="h-3.5 w-3.5" />{t.submissions.length} submission{t.submissions.length > 1 ? "s" : ""}</span>}
+                        </div>
+                        {!isTaskCompleted(t) && t.progress > 0 && <ProgressBar value={t.progress} className="mt-2 max-w-xs" label="Progress" />}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge tone={pr.tone}>{pr.label}</Badge>
+                        <Badge tone={state.tone}>{state.label}</Badge>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {pages > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm">
+              <span className="text-slate-500">Page {page} of {pages} · {filtered.length} tasks</span>
+              <div className="flex gap-1">
+                <Button variant="secondary" size="sm" icon={ChevronLeft} disabled={page === 1} onClick={() => setPage((p) => p - 1)} aria-label="Previous page" />
+                <Button variant="secondary" size="sm" icon={ChevronRight} disabled={page === pages} onClick={() => setPage((p) => p + 1)} aria-label="Next page" />
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+
+      <Drawer open={!!openTask} onClose={closeDetail} title={openTask?.title || "Task"}>
+        {openTask && <TaskDetail task={openTask} onChange={updateLocal} onEdit={openEdit} onDelete={setToDelete} />}
+      </Drawer>
+
+      <Modal
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title={editing ? "Edit personal task" : "New personal task"}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setFormOpen(false)} disabled={saving}>Cancel</Button>
+            <Button type="submit" form="task-form" loading={saving}>{editing ? "Save changes" : "Create task"}</Button>
+          </>
+        }
+      >
+        <form id="task-form" onSubmit={saveTask} className="space-y-4" noValidate>
+          {formError && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p>}
+          <Field label="Title" htmlFor="t-title" required>
+            <input id="t-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={inputClass} maxLength={200} autoFocus />
+          </Field>
+          <Field label="Description" htmlFor="t-desc">
+            <textarea id="t-desc" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputClass} />
+          </Field>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Field label="Type" htmlFor="t-type">
+              <select id="t-type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} className={inputClass}>
+                {["Daily", "Weekly", "Monthly", "Project"].map((v) => <option key={v}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="Priority" htmlFor="t-pr">
+              <select id="t-pr" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className={inputClass}>
+                {Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Due date" htmlFor="t-due">
+              <input id="t-due" type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} className={inputClass} />
+            </Field>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!toDelete}
+        title="Delete task?"
+        message={`"${toDelete?.title}" will be permanently deleted.`}
+        confirmLabel="Delete"
+        loading={deleting}
+        onConfirm={confirmDelete}
+        onClose={() => setToDelete(null)}
+      />
+    </div>
+  );
+};
+
+export default MyTasks;

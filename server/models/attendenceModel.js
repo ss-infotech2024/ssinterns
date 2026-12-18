@@ -25,12 +25,17 @@ const attendanceSchema = new mongoose.Schema({
   },
   distanceFromOffice: { type: Number, default: 0 }
 },
+  // Set by the controllers already; declared so it is actually persisted
+  isManual: { type: Boolean, default: false },
 
 }, {
   timestamps: true,
   toJSON: { getters: true },
   toObject: { getters: true }
 });
+
+attendanceSchema.index({ employeeId: 1, date: -1 });
+attendanceSchema.index({ date: -1 });
 
 // Correct: Add as a METHOD (instance method)
 attendanceSchema.methods.calculateHours = function() {

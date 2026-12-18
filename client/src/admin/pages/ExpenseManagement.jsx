@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { API_ORIGIN } from "../../config/api";
 import { format } from 'date-fns';
 import {
   CheckCircle, Clock, IndianRupee, XCircle, Download, RefreshCw, Search,
@@ -6,7 +7,7 @@ import {
 } from 'lucide-react';
 import { toast, Toaster } from 'react-hot-toast';
 
-const API_URL = 'https://ssinternsbacknedv2.onrender.com/api/expenses';
+const API_URL = `${API_ORIGIN}/api/expenses`;
 
 export default function AdminExpenseDashboard() {
   const [expenses, setExpenses] = useState([]);

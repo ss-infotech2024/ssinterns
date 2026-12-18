@@ -6,44 +6,68 @@ import {
   getEmployeeById, getCurrentEmployee, updateProfile,updateTaskByEmployee,getEmployeeWithTasks,getMyTasks,
   batchCreateEmployees, createInternInvite, selfRegisterIntern
 } from "../controllers/employeeController.js";
+import {
+  getMyOverview, getMyTaskById, submitMyTask, getMyNotifications, markMyNotificationsRead,
+  getMyAnnouncements, getAdminOverview, getAllTasksAdmin, assignTaskAdmin, reviewTaskAdmin,
+  listAnnouncementsAdmin, createAnnouncementAdmin, deleteAnnouncementAdmin,
+  updateInternshipStatusAdmin, getInternProgressAdmin
+} from "../controllers/internController.js";
 import { protectEmployee } from "../middleware/authEmployee.js";
 import { protect, adminOnly } from "../middleware/auth.js";
+import { protectAny } from "../middleware/authAny.js";
 
 const router = Router();
+const admin = [protect, adminOnly];
 
-// PUBLIC ROUTES - NO PROTECTION
+// PUBLIC ROUTES
 router.post("/login", login);
 router.post("/register/intern", selfRegisterIntern); // needs a valid QR invite token
 
 // Admin issues the QR invite token
-router.post("/intern-invite", protect, adminOnly, createInternInvite);
+router.post("/intern-invite", ...admin, createInternInvite);
 
-// EMPLOYEE ROUTES - NO PROTECTION
+// INTERN ROUTES (own data only — identity always comes from the token)
 router.get("/me",protectEmployee, getCurrentEmployee);
+router.get("/me/overview", protectEmployee, getMyOverview);
 router.patch("/me/change-password",protectEmployee, changePassword);
 router.patch("/update-profile",protectEmployee, updateProfile);
-// routes/employeeRoutes.js
 router.get('/my/tasks',protectEmployee, getMyTasks);
-router.get("/:id/tasks", getEmployeeWithTasks);
-router.get("/task", getTasks);
-router.post("/task", protectEmployee,addTask);
+router.get("/my/tasks/:id", protectEmployee, getMyTaskById);
+router.post("/my/tasks/:id/submit", protectEmployee, submitMyTask);
+router.get("/my/notifications", protectEmployee, getMyNotifications);
+router.patch("/my/notifications/read", protectEmployee, markMyNotificationsRead);
+router.get("/my/announcements", protectEmployee, getMyAnnouncements);
 router.put("/employee/:employeeId/task/:taskId",protectEmployee, updateTaskByEmployee);
-router.patch("/task/:id",protectEmployee, updateTask);
-router.delete("/task/:id", protectEmployee,deleteTask);
-router.get("/employee/:id/tasks", getEmployeeTasks);
-router.get("/employee/:id/", getEmployeeById);
 
-// ADMIN ROUTES - NO PROTECTION
-router.get("/get/employee", getAll);
-router.post("/create/employee", createEmployee);  // Single employee
-router.post("/create/employee/batch", batchCreateEmployees);  // Batch employees - USE THIS
-router.patch("/update/:id", updateEmployee);
-router.delete("/delete/:id", deleteEmployee);
-router.post("/:id/reset-password", resetPassword);
-router.get("/:id/password", getEmployeePassword);
-router.get("/admin/employee/:id/tasks", getEmployeeTasks);
-router.get("/employee/:id/performance", getEmployeePerformance);
-router.get("/:id/tasks", getEmployeeTasks);
-router.get("/:id/attendance", getEmployeeAttendance);
+// SHARED TASK ROUTES — admins act on any task, interns only on their own
+router.post("/task", protectAny, addTask);
+router.patch("/task/:id", protectAny, updateTask);
+router.delete("/task/:id", protectAny, deleteTask);
+
+// ADMIN ROUTES
+router.get("/admin/overview", ...admin, getAdminOverview);
+router.get("/admin/tasks", ...admin, getAllTasksAdmin);
+router.post("/admin/tasks", ...admin, assignTaskAdmin);
+router.patch("/admin/tasks/:id/review", ...admin, reviewTaskAdmin);
+router.get("/admin/interns/:id/progress", ...admin, getInternProgressAdmin);
+router.patch("/admin/interns/:id/internship-status", ...admin, updateInternshipStatusAdmin);
+router.get("/admin/announcements", ...admin, listAnnouncementsAdmin);
+router.post("/admin/announcements", ...admin, createAnnouncementAdmin);
+router.delete("/admin/announcements/:id", ...admin, deleteAnnouncementAdmin);
+
+router.get("/task", ...admin, getTasks);
+router.get("/get/employee", ...admin, getAll);
+router.post("/create/employee", ...admin, createEmployee);  // Single employee
+router.post("/create/employee/batch", ...admin, batchCreateEmployees);  // Batch employees - USE THIS
+router.patch("/update/:id", ...admin, updateEmployee);
+router.delete("/delete/:id", ...admin, deleteEmployee);
+router.post("/:id/reset-password", ...admin, resetPassword);
+router.get("/:id/password", ...admin, getEmployeePassword);
+router.get("/admin/employee/:id/tasks", ...admin, getEmployeeTasks);
+router.get("/employee/:id/performance", ...admin, getEmployeePerformance);
+router.get("/employee/:id/tasks", ...admin, getEmployeeTasks);
+router.get("/employee/:id/", ...admin, getEmployeeById);
+router.get("/:id/tasks", ...admin, getEmployeeWithTasks);
+router.get("/:id/attendance", ...admin, getEmployeeAttendance);
 
 export default router;
