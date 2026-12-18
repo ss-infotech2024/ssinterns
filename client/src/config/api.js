@@ -30,7 +30,7 @@ export const internFetch = async (path, { method = "GET", body, signal } = {}) =
     });
   } catch (err) {
     if (err.name === "AbortError") throw err;
-    throw new Error("Can't reach the server. Check your connection and try again.");
+    throw new Error(`Can't reach the server at ${API_ORIGIN}. Check your connection and try again.`);
   }
 
   let data = null;
@@ -52,15 +52,21 @@ export const internFetch = async (path, { method = "GET", body, signal } = {}) =
 // Same idea for admin pages
 export const adminFetch = async (path, { method = "GET", body, signal } = {}) => {
   const token = localStorage.getItem("adminToken");
-  const res = await fetch(`${API_BASE}${path}`, {
-    method,
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method,
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    throw new Error(`Can't reach the server at ${API_ORIGIN}. Make sure the backend is running and try again.`);
+  }
   let data = null;
   try {
     data = await res.json();

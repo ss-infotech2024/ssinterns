@@ -64,10 +64,14 @@ const allowedOrigins = [
   "https://ssinterns.vercel.app"
 ];
 
+// Outside production, also allow any localhost port (Vite may pick 5174, 5175…)
+const isLocalDevOrigin = (origin) =>
+  process.env.NODE_ENV !== "production" && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin || "");
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
 
-  if (allowedOrigins.includes(origin)) {
+  if (allowedOrigins.includes(origin) || isLocalDevOrigin(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   }
 
