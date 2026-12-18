@@ -56,6 +56,8 @@ app.use(express.json({ limit: "1mb" }));
 // -------------------- CORS CONFIG --------------------
 const allowedOrigins = [
   "http://localhost:5173",
+  "http://localhost:5174",
+  "http://localhost:8080",
   "https://ssinterncrm.netlify.app",
   "https://sscrm.skill2success.in",
   "https://internscrm.ssinfotech.co.in",
