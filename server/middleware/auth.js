@@ -3,6 +3,12 @@ import jwt from "jsonwebtoken";
 import Admin from "../models/adminModel.js";
 import User from "../models/user.model.js";
 
+// Tokens issued before a password reset are no longer valid.
+// iat has 1-second resolution, hence the small tolerance.
+export const tokenPredatesPasswordChange = (user, decoded) =>
+  !!(user?.passwordChangedAt && decoded?.iat &&
+    decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime() - 1000);
+
 export const authenticate = async (req, res, next) => {
   let token;
 
@@ -30,6 +36,13 @@ export const authenticate = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: "User not found"
+      });
+    }
+
+    if (tokenPredatesPasswordChange(user, decoded)) {
+      return res.status(401).json({
+        success: false,
+        message: "Your session has expired. Please log in again."
       });
     }
 

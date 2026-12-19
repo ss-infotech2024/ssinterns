@@ -21,6 +21,9 @@ const adminSchema = new mongoose.Schema(
       enum: ["admin"],
       default: "admin",
     },
+    // Set when the password is reset; tokens issued before this are rejected.
+    // Optional, so existing admins are unaffected until their password changes.
+    passwordChangedAt: { type: Date },
   },
   { timestamps: true }
 );

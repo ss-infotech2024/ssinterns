@@ -5,6 +5,7 @@
 import jwt from "jsonwebtoken";
 import Admin from "../models/adminModel.js";
 import Employee from "../models/employeeModel.js";
+import { tokenPredatesPasswordChange } from "./auth.js";
 
 export const protectAny = async (req, res, next) => {
   const header = req.headers.authorization;
@@ -25,6 +26,9 @@ export const protectAny = async (req, res, next) => {
     if (decoded.role === "admin") {
       const admin = await Admin.findById(decoded.id).select("-password");
       if (admin) {
+        if (tokenPredatesPasswordChange(admin, decoded)) {
+          return res.status(401).json({ success: false, message: "Your session has expired. Please log in again." });
+        }
         req.user = admin;
         req.isAdmin = true;
         return next();
