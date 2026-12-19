@@ -131,7 +131,7 @@ const InternDashboard = () => {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Registered interns" value={interns.total} hint={`${interns.inactive} inactive accounts`} icon={Users} to={`${BASE}/employees`} />
-        <Stat label="Active internships" value={interns.active} hint="Active account, ongoing internship" icon={UserCheck} tone="green" to={`${BASE}/employees`} />
+        <Stat label="Active internships" value={interns.active} hint={interns.byWorkMode ? `${interns.byWorkMode.WFO} WFO · ${interns.byWorkMode.WFH} WFH · ${interns.byWorkMode.Hybrid} Hybrid` : "Active account, ongoing internship"} icon={UserCheck} tone="green" to={`${BASE}/employees`} />
         <Stat label="Completed internships" value={interns.completed} icon={GraduationCap} tone="violet" />
         <Stat label="Ending in 14 days" value={interns.upcomingCompletions.length} hint={interns.upcomingCompletions[0] ? `Next: ${interns.upcomingCompletions[0].name}` : "None scheduled"} icon={CalendarClock} tone="amber" />
         <Stat label="Awaiting review" value={tasks.awaitingReview} hint="Submitted, needs your decision" icon={Inbox} tone={tasks.awaitingReview ? "red" : "slate"} to={`${BASE}/monitoring-task`} />

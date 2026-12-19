@@ -2,6 +2,14 @@
 // Task bucketing mirrors server/utils/internMetrics.js (taskBucket).
 import { format, formatDistanceToNowStrict, isToday, isTomorrow, startOfDay, endOfDay } from "date-fns";
 import { DEPARTMENTS } from "../../constants/departments";
+import { workModeInfo } from "../../constants/workModes";
+
+// Work mode label + Badge tone; a missing value counts as WFO
+const WORK_MODE_TONE = { WFO: "blue", WFH: "green", Hybrid: "violet" };
+export const workModeDisplay = (mode) => {
+  const m = workModeInfo(mode);
+  return { ...m, tone: WORK_MODE_TONE[m.id] || "slate" };
+};
 
 export const departmentName = (id) => DEPARTMENTS.find((d) => d.id === Number(id))?.name || "—";
 

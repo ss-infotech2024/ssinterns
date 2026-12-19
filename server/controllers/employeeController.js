@@ -1,4 +1,4 @@
-import Employee from "../models/employeeModel.js";
+import Employee, { WORK_MODES } from "../models/employeeModel.js";
 import Attendance from "../models/attendenceModel.js";
 import Task from "../models/taskModel.js";
 import jwt from "jsonwebtoken";
@@ -10,6 +10,9 @@ import { notify, assignTaskAdmin } from "./internController.js";
 const TASK_TYPES = ["Daily", "Weekly", "Monthly", "Project"];
 const PRIORITIES = ["low", "medium", "high", "urgent"];
 const TASK_STATUSES = ["Pending", "In Progress", "Completed", "On Hold"];
+// Records created before the field existed have no workMode: treat as WFO
+const workModeOf = (emp) => emp?.workMode || "WFO";
+const invalidWorkMode = (v) => v !== undefined && v !== null && v !== "" && !WORK_MODES.includes(v);
 
 // Password encryption utilities
 const encryptPassword = (password) => {
@@ -124,7 +127,8 @@ export const login = async (req, res) => {
         joiningDate: updatedEmployee.joiningDate,
         internshipEndDate: updatedEmployee.internshipEndDate,
         internshipStatus: updatedEmployee.internshipStatus || "Ongoing",
-        batch: updatedEmployee.batch || ""
+        batch: updatedEmployee.batch || "",
+        workMode: workModeOf(updatedEmployee)
       },
     });
   } catch (err) {
@@ -142,7 +146,16 @@ export const login = async (req, res) => {
 // ---------------------------------------------------------------------
 export const getAll = async (req, res) => {
   try {
-    const employees = await Employee.find({})
+    const { workMode } = req.query;
+    if (invalidWorkMode(workMode)) {
+      return res.status(400).json({ success: false, message: `workMode must be one of ${WORK_MODES.join(", ")}` });
+    }
+    // WFO also matches older records that have no workMode yet
+    const filter = !workMode ? {}
+      : workMode === "WFO" ? { $or: [{ workMode: "WFO" }, { workMode: { $exists: false } }, { workMode: null }] }
+      : { workMode };
+
+    const employees = await Employee.find(filter)
       .select('-password')
       .sort({ createdAt: -1 })
       .lean();
@@ -170,6 +183,7 @@ export const getAll = async (req, res) => {
       });
       return {
         ...emp,
+        workMode: workModeOf(emp),
         performance: performanceScore(taskStats.completionRate, att.percentage),
         attendancePercentage: att.percentage ?? 0,
         taskCompletion: taskStats.completionRate,
@@ -203,8 +217,12 @@ export const createEmployee = async (req, res) => {
   const {
     name, email, phone, department, position, salary, joiningDate,
     status = "Active", employeeType = "Employee", loginId, password,
-    internshipEndDate, batch,
+    internshipEndDate, batch, workMode,
   } = req.body;
+
+  if (invalidWorkMode(workMode)) {
+    return res.status(400).json({ success: false, message: `Work mode must be one of ${WORK_MODES.join(", ")}` });
+  }
 
   const missingSalary = salary === undefined || salary === null || salary === "";
   if (!name || !email || !department || !position || missingSalary || !joiningDate || !loginId || !password) {
@@ -244,6 +262,7 @@ export const createEmployee = async (req, res) => {
       paidSalary: 0,
       ...(internshipEndDate ? { internshipEndDate: new Date(internshipEndDate) } : {}),
       ...(batch?.trim() ? { batch: batch.trim() } : {}),
+      workMode: workMode || "WFO",
     });
 
     const employeeResponse = employee.toObject();
@@ -397,8 +416,13 @@ export const batchCreateEmployees = async (req, res) => {
       const emp = employeesData[i];
       const {
         name, email, phone, department, position, salary, joiningDate,
-        status = "Active", employeeType = "Employee", loginId, password,
+        status = "Active", employeeType = "Employee", loginId, password, workMode,
       } = emp;
+
+      if (invalidWorkMode(workMode)) {
+        errors.push(`Employee ${i + 1} (${name || 'No Name'}): Work mode must be WFO, WFH or Hybrid`);
+        continue;
+      }
 
       // Check required fields
       const missingSalary = salary === undefined || salary === null || salary === "";
@@ -432,6 +456,7 @@ export const batchCreateEmployees = async (req, res) => {
         password: encryptPassword(password),
         pendingSalary: Number(salary),
         paidSalary: 0,
+        workMode: workMode || "WFO",
       });
     }
 
@@ -588,6 +613,7 @@ export const getEmployeeById = async (req, res) => {
       position: employee.position,
       department: employee.department,
       employeeType: employee.employeeType,
+      workMode: workModeOf(employee),
       status: employee.status,
       salary: employee.salary,
       pendingSalary: employee.pendingSalary,
@@ -639,7 +665,7 @@ export const updateEmployee = async (req, res) => {
   const { id } = req.params;
   const ALLOWED = [
     "name", "email", "phone", "department", "position", "salary", "joiningDate", "status",
-    "employeeType", "loginId", "internshipEndDate", "internshipStatus", "batch"
+    "employeeType", "loginId", "internshipEndDate", "internshipStatus", "batch", "workMode"
   ];
   const updates = {};
   for (const key of ALLOWED) {
@@ -650,6 +676,10 @@ export const updateEmployee = async (req, res) => {
     updates.$unset = { internshipEndDate: 1 };
   }
   if (typeof updates.email === "string") updates.email = updates.email.trim().toLowerCase();
+  if (updates.workMode === "" || updates.workMode === null) delete updates.workMode;
+  if (invalidWorkMode(updates.workMode)) {
+    return res.status(400).json({ success: false, message: `Work mode must be one of ${WORK_MODES.join(", ")}` });
+  }
 
   try {
     if (updates.salary !== undefined && updates.salary !== "") {
@@ -1398,6 +1428,7 @@ export const getCurrentEmployee = async (req, res) => {
       internshipEndDate: employee.internshipEndDate,
       internshipStatus: employee.internshipStatus || "Ongoing",
       batch: employee.batch || "",
+      workMode: workModeOf(employee),
       performance: employee.performance,
       createdAt: employee.createdAt,
       updatedAt: employee.updatedAt,
@@ -1556,6 +1587,7 @@ export const updateProfile = async (req, res) => {
         internshipEndDate: updatedEmployee.internshipEndDate,
         internshipStatus: updatedEmployee.internshipStatus,
         batch: updatedEmployee.batch,
+        workMode: workModeOf(updatedEmployee),
         stats: {
           totalTasks: tasks.length,
           completedTasks,

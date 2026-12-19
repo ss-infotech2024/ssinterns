@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { internFetch } from "../../config/api";
 import { Card, CardHeader, Badge, Skeleton, EmptyState, ErrorState, ProgressRing, ProgressBar, StatCard } from "../ui";
-import { fmtDate, fmtDue, fmtRelative, fmtTime, taskState, PRIORITY, departmentName } from "../lib/format";
+import { fmtDate, fmtDue, fmtRelative, fmtTime, taskState, PRIORITY, departmentName, workModeDisplay } from "../lib/format";
 
 const BASE = "/employee/dashboard";
 
@@ -32,7 +32,7 @@ const OverviewSkeleton = () => (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
     </div>
-    <div className="grid gap-6 lg:grid-cols-3">
+    <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
       <Skeleton className="h-72 rounded-xl lg:col-span-2" />
       <Skeleton className="h-72 rounded-xl" />
     </div>
@@ -112,6 +112,10 @@ const InternOverview = () => {
             </div>
             <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
               <div>
+                <p className="text-xs text-slate-500">Work mode</p>
+                <p className="mt-0.5"><Badge tone={workModeDisplay(profile.workMode).tone}>{workModeDisplay(profile.workMode).label}</Badge></p>
+              </div>
+              <div>
                 <p className="text-xs text-slate-500">Started</p>
                 <p className="font-medium text-slate-800">{fmtDate(internship.startDate)}</p>
               </div>
@@ -164,7 +168,7 @@ const InternOverview = () => {
         />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
         {/* Today's tasks */}
         <Card className="lg:col-span-2">
           <CardHeader
@@ -224,7 +228,7 @@ const InternOverview = () => {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
         <Card>
           <CardHeader title="Recent activity" action={<Link to={`${BASE}/submissions`} className="text-xs font-medium text-violet-700 hover:text-violet-800">Submissions</Link>} />
           {recentActivity.length ? (

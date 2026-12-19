@@ -5,6 +5,7 @@ import axios from "axios";
 import * as XLSX from "xlsx";
 import { QRCodeCanvas } from "qrcode.react";
 import { DEPARTMENTS } from "../../constants/departments";
+import { WORK_MODES, DEFAULT_WORK_MODE, workModeInfo, parseWorkMode } from "../../constants/workModes";
 
 // ─── API ──────────────────────────────────────────────────────────────────────
 const API = axios.create({
@@ -20,6 +21,15 @@ API.interceptors.request.use((config) => {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const deptColor  = (id) => DEPARTMENTS.find((d) => d.id === id)?.color || "bg-gray-100 text-gray-800";
 const deptName   = (id) => DEPARTMENTS.find((d) => d.id === id)?.name  || "Unknown";
+const WORK_MODE_OPTS = WORK_MODES.map((m) => [m.id, m.label === m.short ? m.label : `${m.label} (${m.short})`]);
+const WorkModeBadge = ({ mode }) => {
+  const m = workModeInfo(mode);
+  return (
+    <span title={m.label} className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-medium ring-1 ring-inset ${m.color}`}>
+      {m.short}
+    </span>
+  );
+};
 const perfColor  = (p) =>
   p >= 90 ? "text-green-700" : p >= 75 ? "text-blue-700" : p >= 60 ? "text-yellow-700" : "text-red-700";
 const perfBg     = (p) =>
@@ -121,6 +131,7 @@ const EmployeeManagement = () => {
   const [searchTerm,    setSearchTerm]    = useState("");
   const [deptFilter,    setDeptFilter]    = useState("all");
   const [typeFilter,    setTypeFilter]    = useState("all");
+  const [modeFilter,    setModeFilter]    = useState("all");
   const [sortBy,        setSortBy]        = useState("name");
   const [selectedEmp,   setSelectedEmp]   = useState(null);
   const [addOpen,       setAddOpen]       = useState(false);
@@ -140,7 +151,7 @@ const EmployeeManagement = () => {
   const BLANK_FORM = {
     name: "", email: "", phone: "", department: "", position: "",
     salary: "", joiningDate: "", status: "Active", employeeType: "Employee",
-    loginId: "", password: "", internshipEndDate: "", batch: "",
+    loginId: "", password: "", internshipEndDate: "", batch: "", workMode: DEFAULT_WORK_MODE,
   };
   const [formData, setFormData] = useState(BLANK_FORM);
 
@@ -214,13 +225,14 @@ const EmployeeManagement = () => {
     }
     if (deptFilter !== "all") r = r.filter((e) => e.department === +deptFilter);
     if (typeFilter !== "all") r = r.filter((e) => e.employeeType === typeFilter);
+    if (modeFilter !== "all") r = r.filter((e) => (e.workMode || DEFAULT_WORK_MODE) === modeFilter);
     r.sort((a, b) => {
       if (sortBy === "performance") return (b.performance || 0) - (a.performance || 0);
       if (sortBy === "salary")      return (b.salary      || 0) - (a.salary      || 0);
       return (a.name || "").localeCompare(b.name || "");
     });
     return r;
-  }, [merged, searchTerm, deptFilter, typeFilter, sortBy]);
+  }, [merged, searchTerm, deptFilter, typeFilter, modeFilter, sortBy]);
 
   // ── Stats ────────────────────────────────────────────────────────────────────
   const stats = useMemo(() => {
@@ -291,6 +303,7 @@ const EmployeeManagement = () => {
     internshipEndDate: emp.internshipEndDate ? String(emp.internshipEndDate).slice(0, 10) : "",
     internshipStatus: emp.internshipStatus || "Ongoing",
     batch: emp.batch || "",
+    workMode: emp.workMode || DEFAULT_WORK_MODE,
   });
 
   const handleEdit = async (e) => {
@@ -330,7 +343,8 @@ const EmployeeManagement = () => {
         "Login ID": "john.doe",
         "Password": "password123",
         "Department": "Development",           // Sales / Marketing / Development / HR / Finance / Operations
-        "Type": "Employee"                     // Employee / Intern
+        "Type": "Employee",                    // Employee / Intern
+        "Work Mode": "WFO"                     // WFO / WFH / Hybrid (blank = WFO)
       }
     ];
 
@@ -350,6 +364,7 @@ const EmployeeManagement = () => {
       { wch: 14 }, // Password
       { wch: 14 }, // Department
       { wch: 12 }, // Type
+      { wch: 12 }, // Work Mode
     ];
 
     XLSX.writeFile(wb, "Employee_Bulk_Upload_Template.xlsx");
@@ -652,6 +667,10 @@ const EmployeeManagement = () => {
             const employeeType =
               rawType === "intern" ? "Intern" : "Employee";
 
+            // Work mode: WFO / WFH / Hybrid; blank defaults to WFO
+            const rawWorkMode = getValue(row, ["Work Mode", "WorkMode", "workMode", "Work Mode *"]);
+            const workMode = parseWorkMode(rawWorkMode);
+
             return {
               name,
               email,
@@ -664,6 +683,8 @@ const EmployeeManagement = () => {
               password,
               status: "Active",
               employeeType,
+              workMode: workMode || "",
+              _invalidWorkMode: workMode === null,
               _row: index + 2,
             };
           });
@@ -716,6 +737,10 @@ const EmployeeManagement = () => {
 
               if (!employee.password) {
                 missing.push("Password");
+              }
+
+              if (employee._invalidWorkMode) {
+                missing.push("Work Mode (use WFO, WFH or Hybrid)");
               }
 
               return {
@@ -848,6 +873,7 @@ const EmployeeManagement = () => {
         if (!employee.joiningDate) missing.push("Joining Date");
         if (!employee.loginId) missing.push("Login ID");
         if (!employee.password) missing.push("Password");
+        if (employee._invalidWorkMode) missing.push("Work Mode (use WFO, WFH or Hybrid)");
 
         return {
           ...employee,
@@ -888,9 +914,10 @@ const EmployeeManagement = () => {
     setBulkResult(null);
 
     try {
-      const payload = parsedEmployees.map(({ _row, ...employee }) => ({
+      const payload = parsedEmployees.map(({ _row, _invalidWorkMode, ...employee }) => ({
         ...employee,
         salary: Number(employee.salary),
+        workMode: employee.workMode || DEFAULT_WORK_MODE,
       }));
 
       console.log("Bulk upload payload:", payload);
@@ -1052,6 +1079,7 @@ const EmployeeManagement = () => {
                 {[
                   { val: deptFilter, set: setDeptFilter, opts: [["all","All Depts"], ...DEPARTMENTS.map(d=>[d.id,d.name])] },
                   { val: typeFilter, set: setTypeFilter, opts: [["all","All Types"],["Employee","Employee"],["Intern","Intern"]] },
+                  { val: modeFilter, set: setModeFilter, opts: [["all","All Work Modes"], ...WORK_MODES.map(m=>[m.id, m.label])] },
                   { val: sortBy,     set: setSortBy,     opts: [["name","Name"],["performance","Performance"],["salary","Salary"]] },
                 ].map(({ val, set, opts }, i) => (
                   <select key={i} value={val} onChange={(e) => set(e.target.value)}
@@ -1069,7 +1097,7 @@ const EmployeeManagement = () => {
               <table className="w-full">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-100">
-                    {["Employee", "Department", "Position", "Salary", "Performance", "Tasks", "Actions"].map((h) => (
+                    {["Employee", "Department", "Work Mode", "Position", "Salary", "Performance", "Tasks", "Actions"].map((h) => (
                       <th key={h} className="px-4 py-2.5 text-left text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</th>
                     ))}
                   </tr>
@@ -1113,6 +1141,11 @@ const EmployeeManagement = () => {
                             <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${deptColor(emp.department)}`}>
                               {deptName(emp.department)}
                             </span>
+                          </td>
+
+                          {/* Work Mode */}
+                          <td className="px-4 py-3">
+                            <WorkModeBadge mode={emp.workMode} />
                           </td>
 
                           {/* Position */}
@@ -1218,6 +1251,7 @@ const EmployeeManagement = () => {
             selects={[
               { label:"Department *", key:"department", required:true, opts:[["","Select dept"], ...DEPARTMENTS.map(d=>[d.id,d.name])] },
               { label:"Type",         key:"employeeType",              opts:[["Employee","Employee"],["Intern","Intern"]] },
+              { label:"Work Mode",    key:"workMode",                  opts:WORK_MODE_OPTS },
             ]}
             data={formData} onChange={(k, v) => setFormData(p => ({ ...p, [k]: v }))}
           />
@@ -1300,6 +1334,7 @@ const EmployeeManagement = () => {
                 { label:"Type",         key:"employeeType",               opts:[["Employee","Employee"],["Intern","Intern"]] },
                 { label:"Status",       key:"status",                     opts:[["Active","Active"],["Inactive","Inactive"]] },
                 { label:"Internship",   key:"internshipStatus",           opts:[["Ongoing","Ongoing"],["Completed","Completed"],["Discontinued","Discontinued"]] },
+                { label:"Work Mode",    key:"workMode",                   opts:WORK_MODE_OPTS },
               ]}
               data={selectedEmp} onChange={(k, v) => setSelectedEmp(p => ({ ...p, [k]: v }))}
             />
@@ -1360,6 +1395,7 @@ const EmployeeManagement = () => {
             <div className="grid grid-cols-2 gap-4 text-sm">
               {[
                 ["Department",  deptName(selectedEmp.department)],
+                ["Work Mode",   workModeInfo(selectedEmp.workMode).label],
                 ["Status",      selectedEmp.status],
                 ["Phone",       selectedEmp.phone || "N/A"],
                 ["Salary",      `₹${selectedEmp.salary?.toLocaleString() || 0}`],

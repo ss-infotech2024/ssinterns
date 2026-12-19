@@ -1,5 +1,8 @@
 import mongoose from "mongoose";
 
+// Work From Office / Work From Home / Hybrid
+export const WORK_MODES = ["WFO", "WFH", "Hybrid"];
+
 const employeeSchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
@@ -34,7 +37,14 @@ const employeeSchema = new mongoose.Schema(
       enum: ["Ongoing", "Completed", "Discontinued"],
       default: "Ongoing"
     },
-    batch: { type: String, trim: true, maxlength: 100 }
+    batch: { type: String, trim: true, maxlength: 100 },
+    // Where the intern works. Existing records are backfilled to "WFO" by
+    // scripts/migrate-workmode.js; APIs also treat a missing value as "WFO".
+    workMode: {
+      type: String,
+      enum: WORK_MODES,
+      default: "WFO"
+    }
   },
   {
     timestamps: true,

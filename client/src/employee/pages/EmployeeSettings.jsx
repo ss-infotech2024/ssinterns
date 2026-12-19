@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
-import { Mail, Phone, Briefcase, Building2, CalendarDays, Hourglass, KeyRound, Eye, EyeOff, Lock, Users } from "lucide-react";
+import { Mail, Phone, Briefcase, Building2, CalendarDays, Hourglass, KeyRound, Eye, EyeOff, Lock, Users, MapPin } from "lucide-react";
 import { internFetch } from "../../config/api";
 import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, ErrorState, Field, inputClass } from "../ui";
-import { fmtDate, departmentName } from "../lib/format";
+import { fmtDate, departmentName, workModeDisplay } from "../lib/format";
 
 const STATUS_TONE = { Ongoing: "green", Completed: "violet", Discontinued: "slate" };
 const initials = (name = "") => name.split(" ").filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("") || "?";
@@ -125,6 +125,7 @@ const Profile = () => {
     { icon: Briefcase, label: "Role", value: me.position || "Intern" },
     { icon: Building2, label: "Department", value: departmentName(me.department) },
     { icon: Users, label: "Batch", value: me.batch || "—" },
+    { icon: MapPin, label: "Work mode", value: workModeDisplay(me.workMode).label },
     { icon: CalendarDays, label: "Joined", value: fmtDate(me.joiningDate) },
     { icon: CalendarDays, label: "Internship ends", value: me.internshipEndDate ? fmtDate(me.internshipEndDate) : "Not set" },
     { icon: Hourglass, label: "Duration", value: durationLabel(me.joiningDate, me.internshipEndDate) },
@@ -141,6 +142,7 @@ const Profile = () => {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold text-slate-900">{me.name}</h2>
               <Badge tone={STATUS_TONE[status] || "slate"} dot>{status}</Badge>
+              <Badge tone={workModeDisplay(me.workMode).tone}>{workModeDisplay(me.workMode).short}</Badge>
               {me.status !== "Active" && <Badge tone="red">Account inactive</Badge>}
             </div>
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500">
@@ -161,7 +163,7 @@ const Profile = () => {
             </div>
           ))}
         </dl>
-        <p className="mt-5 flex items-center gap-1.5 text-xs text-slate-500"><Lock className="h-3.5 w-3.5" />Role, department, batch and dates are managed by your coordinator.</p>
+        <p className="mt-5 flex items-center gap-1.5 text-xs text-slate-500"><Lock className="h-3.5 w-3.5" />Role, department, batch, work mode and dates are managed by your coordinator.</p>
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">

@@ -25,7 +25,7 @@ const PRIORITIES = ["low", "medium", "high", "urgent"];
 
 // Profile fields an intern may see about themselves (no salary figures)
 const SELF_FIELDS =
-  "name email phone loginId position department employeeType status joiningDate internshipEndDate internshipStatus batch createdAt";
+  "name email phone loginId position department employeeType status joiningDate internshipEndDate internshipStatus batch workMode createdAt";
 
 const isValidUrl = (s) => {
   try {
@@ -57,6 +57,7 @@ const announcementFilterFor = (employee) => ({
 export const getMyOverview = async (req, res) => {
   try {
     const employee = await Employee.findById(req.employee._id).select(SELF_FIELDS).lean();
+    employee.workMode = employee.workMode || "WFO";
     const now = new Date();
     const { start: mStart, end: mEnd } = monthRange();
 
@@ -541,6 +542,7 @@ export const getInternProgressAdmin = async (req, res) => {
     if (!isId(id)) return res.status(400).json({ success: false, message: "Invalid intern ID" });
     const employee = await Employee.findById(id).select("-password").lean();
     if (!employee) return res.status(404).json({ success: false, message: "Intern not found" });
+    employee.workMode = employee.workMode || "WFO";
 
     const now = new Date();
     const { start: mStart } = monthRange();
@@ -587,7 +589,7 @@ export const getAdminOverview = async (req, res) => {
 
     const [interns, tasks, monthRecords, todayRecords, recentTasks, reviewQueue] = await Promise.all([
       Employee.find({})
-        .select("name email department position status employeeType joiningDate internshipEndDate internshipStatus batch")
+        .select("name email department position status employeeType joiningDate internshipEndDate internshipStatus batch workMode")
         .lean(),
       Task.find({}).select("employeeId status reviewStatus dueDate submissions assignedBy").lean(),
       Attendance.find({ date: { $gte: mStart, $lte: todayEnd } }).select("employeeId date status hoursWorked").lean(),
@@ -668,7 +670,12 @@ export const getAdminOverview = async (req, res) => {
         active: activeInterns.length,
         inactive: interns.filter((i) => i.status !== "Active").length,
         completed: completedInterns.length,
-        upcomingCompletions: upcoming
+        upcomingCompletions: upcoming,
+        // Active internships by work mode (missing = WFO)
+        byWorkMode: activeInterns.reduce(
+          (acc, i) => { acc[i.workMode || "WFO"] = (acc[i.workMode || "WFO"] || 0) + 1; return acc; },
+          { WFO: 0, WFH: 0, Hybrid: 0 }
+        )
       },
       tasks: {
         total: globalStats.total,
