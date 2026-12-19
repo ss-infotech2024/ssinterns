@@ -1,13 +1,15 @@
 import axios from "axios";
+import { API_BASE } from "../config/api";
 
+// Shared admin axios instance (backend URL comes from VITE_API_URL)
 const API = axios.create({
-    baseURL: "https://ssinternsbacknedv2.onrender.com",
+    baseURL: API_BASE,
 });
 
-// Add token to every request automatically
+// Add the admin token to every request automatically
 API.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("adminToken");
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
@@ -24,8 +26,8 @@ API.interceptors.response.use(
     (error) => {
         if (error.response?.status === 401) {
             // Token is invalid or expired
-            localStorage.removeItem("token");
-            window.location.href = "/login";
+            localStorage.removeItem("adminToken");
+            window.location.href = "/admin";
         }
         return Promise.reject(error);
     }

@@ -22,7 +22,7 @@ const AdminLogin = () => {
     }
 
     try {
-      // Vite proxy → /api/admin/login → https://ssinternsbacknedv2.onrender.com/api/admin/login
+      // Backend URL comes from VITE_API_URL (see src/config/api.js)
       const res = await fetch(`${API_ORIGIN}/api/admin/login`, {
         method: "POST",
         headers: {

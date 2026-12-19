@@ -1,31 +1,36 @@
-
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => {
+  // VITE_API_URL comes from .env.development (localhost) or .env.production (Render)
+  const env = loadEnv(mode, process.cwd(), "");
+  const apiUrl = env.VITE_API_URL || "https://ssinternsbacknedv2.onrender.com";
 
-  // frontend dev proxy → backend on Render
-  server: {
-    proxy: {
-      "/api": {
-        target: "https://ssinternsbacknedv2.onrender.com", // your backend
-        changeOrigin: true,
-        secure: false,
+  return {
+    plugins: [react()],
+
+    // Dev proxy for any relative /api request → same backend as VITE_API_URL
+    server: {
+      proxy: {
+        "/api": {
+          target: apiUrl,
+          changeOrigin: true,
+          secure: false,
+        },
       },
     },
-  },
 
-  // Important for fixing MIME errors on production hosting
-  build: {
-    outDir: "dist",
-    assetsDir: "assets",
-  },
-
-  // Important when deploying to cPanel / Render static hosting
-  resolve: {
-    alias: {
-      "@": "/src",
+    // Important for fixing MIME errors on production hosting
+    build: {
+      outDir: "dist",
+      assetsDir: "assets",
     },
-  },
+
+    // Important when deploying to cPanel / Render static hosting
+    resolve: {
+      alias: {
+        "@": "/src",
+      },
+    },
+  };
 });

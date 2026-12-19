@@ -301,7 +301,7 @@ const ErrorDisplay = ({ error, onRetry }) => (
           <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-800">
             <p><strong>Server Connection Issue:</strong></p>
             <p>• Check if backend server is running on port 5000</p>
-            <p>• Verify API endpoint: https://ssinternsbacknedv2.onrender.com/api/courses</p>
+            <p>• Verify API endpoint: {API_ORIGIN}/api/courses</p>
             <p>• Check console for detailed error messages</p>
           </div>
         )}
