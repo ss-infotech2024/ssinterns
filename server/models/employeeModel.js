@@ -44,6 +44,32 @@ const employeeSchema = new mongoose.Schema(
       type: String,
       enum: WORK_MODES,
       default: "WFO"
+    },
+
+    // ---- Common intern database (added; all optional) ----
+    college: { type: String, trim: true, maxlength: 150 },
+    degree: { type: String, trim: true, maxlength: 100 },
+    graduationYear: { type: Number, min: 1990, max: 2100 },
+    program: { type: String, trim: true, maxlength: 100 },
+    address: { type: String, trim: true, maxlength: 500 },
+    // How the record was created
+    source: { type: String, enum: ["admin", "employer", "import", "registration", "self", "legacy"] },
+    createdBy: {
+      id: { type: mongoose.Schema.Types.ObjectId },
+      role: { type: String, enum: ["admin", "employer", "public"] },
+      name: { type: String }
+    },
+    updatedBy: {
+      id: { type: mongoose.Schema.Types.ObjectId },
+      role: { type: String, enum: ["admin", "employer"] },
+      name: { type: String }
+    },
+    // Soft delete: hidden everywhere and unable to log in, but restorable
+    deletedAt: { type: Date, default: null },
+    deletedBy: {
+      id: { type: mongoose.Schema.Types.ObjectId },
+      role: { type: String, enum: ["admin", "employer"] },
+      name: { type: String }
     }
   },
   {
@@ -52,6 +78,8 @@ const employeeSchema = new mongoose.Schema(
     toObject: { virtuals: true }
   }
 );
+
+employeeSchema.index({ deletedAt: 1, createdAt: -1 });
 
 /* ===============================
    VIRTUALS

@@ -28,7 +28,7 @@ export const protectEmployee = async (req, res, next) => {
         });
       }
 
-      if (employee.status !== "Active") {
+      if (employee.status !== "Active" || employee.deletedAt) {
         return res.status(401).json({ 
           success: false,
           message: "Account is inactive. Please contact administrator." 

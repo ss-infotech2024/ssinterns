@@ -344,6 +344,19 @@ const DashboardEmployee = () => {
         </header>
 
         <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 lg:pb-10">
+          {/* Staff ("Employee") accounts don't manage interns here: that's the
+              separate Employer portal with its own accounts. Point them to it. */}
+          {!isIntern && subPath === "" && (
+            <div className="mb-6 flex flex-col gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-violet-900">
+                <span className="font-medium">Looking to add or manage interns?</span>{" "}
+                That's done in the Employer portal, which uses a separate employer login created by the admin.
+              </p>
+              <Link to="/employer/login" className="shrink-0 font-medium text-violet-700 hover:text-violet-900 hover:underline">
+                Go to employer sign-in →
+              </Link>
+            </div>
+          )}
           <Routes>
             <Route index element={<InternOverview />} />
             <Route path="my/tasks" element={<MyTasks />} />

@@ -18,6 +18,9 @@ import projectRoutes from "./routes/projectRoutes.js";
 import leadRoutes from "./routes/leadRoutes.js";
 import expenseRoutes from "./routes/expenseRoutes.js";
 import leaveRoutes from "./routes/leaveRoutes.js";
+import employerRoutes from "./routes/employerRoutes.js";
+import commonInternRoutes from "./routes/commonInternRoutes.js";
+import { registrationRouter, publicRouter } from "./routes/registrationRoutes.js";
 
 dotenv.config();
 
@@ -49,6 +52,9 @@ const initCounter = async () => {
 initCounter();
 
 const app = express();
+
+// Render sits behind a proxy: use the real client IP for rate limiting
+app.set("trust proxy", 1);
 
 // Parse JSON
 app.use(express.json({ limit: "1mb" }));
@@ -105,6 +111,10 @@ app.use("/api/clients", clientRoutes);
 app.use("/api/projects", projectRoutes);
 app.use("/api/students", studentRoutes);
 app.use("/api/leaves", leaveRoutes);
+app.use("/api/employers", employerRoutes);
+app.use("/api/interns", commonInternRoutes);
+app.use("/api/registration", registrationRouter);
+app.use("/api/public", publicRouter);
 
 // -------- Serve Frontend (Optional: if bundled) -------
 if (process.env.NODE_ENV === "production") {

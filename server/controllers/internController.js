@@ -295,6 +295,13 @@ export const getAllTasksAdmin = async (req, res) => {
       const safe = String(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 100);
       filter.title = { $regex: safe, $options: "i" };
     }
+    // Hide tasks that belong to soft-deleted interns
+    const deletedIds = await Employee.find({ deletedAt: { $ne: null } }).distinct("_id");
+    if (deletedIds.length) {
+      filter.employeeId = filter.employeeId
+        ? { $eq: filter.employeeId, $nin: deletedIds }
+        : { $nin: deletedIds };
+    }
 
     const [tasks, total] = await Promise.all([
       Task.find(filter)
@@ -588,7 +595,7 @@ export const getAdminOverview = async (req, res) => {
     const soon = addDays(now, 14);
 
     const [interns, tasks, monthRecords, todayRecords, recentTasks, reviewQueue] = await Promise.all([
-      Employee.find({})
+      Employee.find({ deletedAt: null })
         .select("name email department position status employeeType joiningDate internshipEndDate internshipStatus batch workMode")
         .lean(),
       Task.find({}).select("employeeId status reviewStatus dueDate submissions assignedBy").lean(),

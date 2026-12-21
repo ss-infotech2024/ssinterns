@@ -36,7 +36,7 @@ export const protectAny = async (req, res, next) => {
     } else {
       const employee = await Employee.findById(decoded.id).select("-password");
       if (employee) {
-        if (employee.status !== "Active") {
+        if (employee.status !== "Active" || employee.deletedAt) {
           return res.status(401).json({
             success: false,
             message: "Account is inactive. Please contact administrator."

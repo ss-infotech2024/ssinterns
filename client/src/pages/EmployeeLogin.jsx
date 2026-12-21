@@ -219,6 +219,14 @@ const EmployeeLogin = () => {
           </div>
         </div> */}
 
+        {/* Employers manage interns from their own portal (separate accounts) */}
+        <p className="mt-6 text-center text-sm text-gray-600">
+          Employer managing interns?{" "}
+          <Link to="/employer/login" className="font-medium text-blue-600 hover:text-blue-800">
+            Sign in to the employer portal
+          </Link>
+        </p>
+
         {/* Admin Login Link */}
         <div className="text-center mt-6 pt-6 border-t border-gray-200">
           <Link

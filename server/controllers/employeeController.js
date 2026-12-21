@@ -2,6 +2,9 @@ import Employee, { WORK_MODES } from "../models/employeeModel.js";
 import Attendance from "../models/attendenceModel.js";
 import Task from "../models/taskModel.js";
 import jwt from "jsonwebtoken";
+import { encryptPassword, decryptPassword } from "../utils/internPassword.js";
+import { logActivity, actorFromReq } from "../utils/activity.js";
+import { loadDuplicateIndex, phoneKey } from "../utils/internData.js";
 import mongoose from "mongoose";
 import { startOfMonth } from "date-fns";
 import { computeTaskStats, computeAttendanceStats, performanceScore } from "../utils/internMetrics.js";
@@ -14,18 +17,7 @@ const TASK_STATUSES = ["Pending", "In Progress", "Completed", "On Hold"];
 const workModeOf = (emp) => emp?.workMode || "WFO";
 const invalidWorkMode = (v) => v !== undefined && v !== null && v !== "" && !WORK_MODES.includes(v);
 
-// Password encryption utilities
-const encryptPassword = (password) => {
-  return Buffer.from(password).toString('base64');
-};
-
-const decryptPassword = (encryptedPassword) => {
-  try {
-    return Buffer.from(encryptedPassword, 'base64').toString('ascii');
-  } catch (error) {
-    return "Decryption Error";
-  }
-};
+// Intern password encoding lives in utils/internPassword.js (shared with imports)
 
 // ---------------------------------------------------------------------
 // Helper: Recalculate performance & attendance
@@ -70,6 +62,7 @@ export const login = async (req, res) => {
     }
 
     const employee = await Employee.findOne({
+      deletedAt: null, // soft-deleted interns can't log in
       $or: [
         { email: userIdentifier },
         { loginId: userIdentifier }
@@ -154,6 +147,7 @@ export const getAll = async (req, res) => {
     const filter = !workMode ? {}
       : workMode === "WFO" ? { $or: [{ workMode: "WFO" }, { workMode: { $exists: false } }, { workMode: null }] }
       : { workMode };
+    filter.deletedAt = null; // soft-deleted interns are hidden
 
     const employees = await Employee.find(filter)
       .select('-password')
@@ -243,6 +237,12 @@ export const createEmployee = async (req, res) => {
         message: "Email or Login ID already exists"
       });
     }
+    if (phone && phoneKey(phone).length >= 10) {
+      const index = await loadDuplicateIndex();
+      if (index.byPhone.has(phoneKey(phone))) {
+        return res.status(400).json({ success: false, message: "This mobile number already belongs to another intern" });
+      }
+    }
 
     const encryptedPassword = encryptPassword(password);
 
@@ -263,6 +263,11 @@ export const createEmployee = async (req, res) => {
       ...(internshipEndDate ? { internshipEndDate: new Date(internshipEndDate) } : {}),
       ...(batch?.trim() ? { batch: batch.trim() } : {}),
       workMode: workMode || "WFO",
+      source: "admin",
+      createdBy: { id: req.user?._id, role: "admin", name: req.user?.email },
+    });
+    await logActivity(actorFromReq(req), {
+      action: "intern.create", entity: "intern", entityId: employee._id, summary: `Added ${employee.name} (${employee.email})`,
     });
 
     const employeeResponse = employee.toObject();
@@ -361,6 +366,9 @@ export const selfRegisterIntern = async (req, res) => {
     if (existing) {
       return res.status(400).json({ success: false, message: "Email or Login ID already exists" });
     }
+    if (phone && phoneKey(phone).length >= 10 && (await loadDuplicateIndex()).byPhone.has(phoneKey(phone))) {
+      return res.status(400).json({ success: false, message: "This mobile number is already registered" });
+    }
 
     const employee = await Employee.create({
       name: name.trim(),
@@ -376,6 +384,11 @@ export const selfRegisterIntern = async (req, res) => {
       password: encryptPassword(String(password)),
       pendingSalary: 0,
       paidSalary: 0,
+      source: "self",
+      createdBy: { role: "public", name: name.trim() },
+    });
+    await logActivity({ role: "public", name: employee.name, email: employee.email }, {
+      action: "intern.create", entity: "intern", entityId: employee._id, summary: `${employee.name} self-registered via QR invite`,
     });
 
     res.status(201).json({
@@ -517,6 +530,11 @@ export const batchCreateEmployees = async (req, res) => {
 
     const successCount = createdEmployees.length;
     const failedCount = employeesData.length - successCount;
+    await logActivity(actorFromReq(req), {
+      action: "intern.import", entity: "import",
+      summary: `Bulk-added ${successCount} of ${employeesData.length} from the Interns page`,
+      details: { imported: successCount, failed: failedCount },
+    });
 
     res.status(201).json({
       success: true,
@@ -699,6 +717,7 @@ export const updateEmployee = async (req, res) => {
     }
 
     if (updates.department) updates.department = Number(updates.department);
+    updates.updatedBy = { id: req.user?._id, role: "admin", name: req.user?.email };
 
     const employee = await Employee.findByIdAndUpdate(id, updates, {
       new: true,
@@ -711,6 +730,12 @@ export const updateEmployee = async (req, res) => {
         message: "Employee not found"
       });
     }
+
+    const fields = Object.keys(updates).filter((k) => !["updatedBy", "$unset", "pendingSalary"].includes(k));
+    await logActivity(actorFromReq(req), {
+      action: "intern.update", entity: "intern", entityId: employee._id,
+      summary: `Updated ${employee.name}: ${fields.join(", ")}`, details: { fields },
+    });
 
     res.json({
       success: true,
@@ -733,12 +758,17 @@ export const updateEmployee = async (req, res) => {
 export const deleteEmployee = async (req, res) => {
   const { id } = req.params;
   try {
-    const employee = await Employee.findByIdAndDelete(id);
+    // Soft delete: the account can no longer log in and is hidden, but its
+    // tasks and attendance are kept and an admin can restore it.
+    const employee = await Employee.findOneAndUpdate(
+      { _id: id, deletedAt: null },
+      { $set: { deletedAt: new Date(), deletedBy: { id: req.user?._id, role: "admin", name: req.user?.email } } },
+      { new: true }
+    );
     if (employee) {
-      await Promise.all([
-        Attendance.deleteMany({ employeeId: id }),
-        Task.deleteMany({ employeeId: id })
-      ]);
+      await logActivity(actorFromReq(req), {
+        action: "intern.delete", entity: "intern", entityId: employee._id, summary: `Deleted ${employee.name} (${employee.email})`,
+      });
     }
     if (!employee) {
       return res.status(404).json({

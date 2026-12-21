@@ -28,6 +28,11 @@ import ExpenseManagement from "../pages/ExpenseManagement";
 import EmployeeLiveStatus from "../pages/EmployeeLiveStatus";
 import AdminLeaveDashboard from "../pages/AdminLeaveDashboard";
 import TaskAdmin from "../pages/TaskAdmin";
+import EmployersAdmin from "../pages/EmployersAdmin";
+import RegistrationFormsAdmin from "../pages/RegistrationFormsAdmin";
+import ActivityLogs from "../pages/ActivityLogs";
+import { AdminBulkImport, AdminRegistrations } from "../pages/StaffAdminPages";
+import { Building2, FileUp, QrCode, Inbox, ScrollText } from "lucide-react";
 
 const BASE_PATH = "/admin/dashboard";
 const COLLAPSE_KEY = "adminSidebarCollapsed";
@@ -35,6 +40,11 @@ const COLLAPSE_KEY = "adminSidebarCollapsed";
 const menuItems = [
   { path: "", label: "Dashboard", icon: MdDashboard },
   { path: "employees", label: "Interns", icon: FaUsers },
+  { path: "bulk-import", label: "Bulk Import", icon: FileUp },
+  { path: "registrations", label: "Registrations", icon: Inbox },
+  { path: "qr-forms", label: "QR Registration", icon: QrCode },
+  { path: "employers", label: "Employers", icon: Building2 },
+  { path: "activity", label: "Activity Log", icon: ScrollText },
   // { path: "student-management", label: "Students", icon: GiGraduateCap },
   { path: "monitoring-task", label: "Tasks", icon: FaTasks },
   { path: "announcements", label: "Announcements", icon: HiOutlineSpeakerphone },
@@ -316,6 +326,11 @@ const DashboardAdmin = () => {
             <Routes>
               <Route index element={<InternDashboard />} />
               <Route path="announcements" element={<AnnouncementsAdmin />} />
+              <Route path="bulk-import" element={<AdminBulkImport />} />
+              <Route path="registrations" element={<AdminRegistrations />} />
+              <Route path="qr-forms" element={<RegistrationFormsAdmin />} />
+              <Route path="employers" element={<EmployersAdmin />} />
+              <Route path="activity" element={<ActivityLogs />} />
               <Route path="student-management" element={<StudentManagement />} />
               <Route path="employees" element={<EmployeeManagement />} />
               <Route path="monitoring-task" element={<TaskAdmin />} />

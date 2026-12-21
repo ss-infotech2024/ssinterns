@@ -7,6 +7,9 @@ import InternRegister from "../pages/InternRegister";
 // Admin and intern portals load on demand so neither downloads the other's code
 const DashboardAdmin = lazy(() => import("../admin/components/DashboardAdmin"));
 const DashboardEmployee = lazy(() => import("../employee/components/DashboardEmployee"));
+const EmployerDashboard = lazy(() => import("../employer/EmployerDashboard"));
+const EmployerLogin = lazy(() => import("../pages/EmployerLogin"));
+const InternRegistrationForm = lazy(() => import("../pages/InternRegistrationForm"));
 
 const PageLoader = () => (
   <div className="flex min-h-screen items-center justify-center bg-slate-50" role="status" aria-label="Loading">
@@ -24,6 +27,10 @@ const ProtectedRoute = ({ children, requiredRole }) => {
   if (requiredRole === "admin") {
     if (!adminToken || userRole !== "admin") {
       return <Navigate to="/admin" replace />;
+    }
+  } else if (requiredRole === "employer") {
+    if (!localStorage.getItem("employerToken") || userRole !== "employer") {
+      return <Navigate to="/employer/login" replace />;
     }
   } else if (requiredRole === "employee") {
     if (!employeeToken || userRole !== "employee") {
@@ -49,16 +56,22 @@ const PublicRoute = ({ children, restrictedFor }) => {
     return <Navigate to="/admin/dashboard" replace />;
   }
   
+  if (restrictedFor === "employer" && localStorage.getItem("employerToken") && userRole === "employer") {
+    return <Navigate to="/employer/dashboard" replace />;
+  }
+
   if (restrictedFor === "employee" && employeeToken && userRole === "employee") {
     return <Navigate to="/employee/dashboard" replace />;
   }
 
   // If no specific restriction but user is authenticated, redirect to appropriate dashboard
-  if (!restrictedFor && (adminToken || employeeToken)) {
+  if (!restrictedFor && (adminToken || employeeToken || localStorage.getItem("employerToken"))) {
     if (userRole === "admin") {
       return <Navigate to="/admin/dashboard" replace />;
     } else if (userRole === "employee") {
       return <Navigate to="/employee/dashboard" replace />;
+    } else if (userRole === "employer") {
+      return <Navigate to="/employer/dashboard" replace />;
     }
   }
 
@@ -80,6 +93,27 @@ const AppRoutes = () => (
     
     <Route path="/student-form" element={<StudentForm />} />
     <Route path="/intern/register" element={<InternRegister />} />
+    {/* Public QR registration form (no login) */}
+    <Route path="/intern-registration/:formId" element={<InternRegistrationForm />} />
+
+    {/* Employer portal */}
+    <Route
+      path="/employer/login"
+      element={
+        <PublicRoute restrictedFor="employer">
+          <EmployerLogin />
+        </PublicRoute>
+      }
+    />
+    <Route
+      path="/employer/dashboard/*"
+      element={
+        <ProtectedRoute requiredRole="employer">
+          <EmployerDashboard />
+        </ProtectedRoute>
+      }
+    />
+    <Route path="/employer" element={<Navigate to="/employer/dashboard" replace />} />
     
     {/* Admin routes */}
     <Route 
