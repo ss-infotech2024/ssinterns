@@ -9,6 +9,7 @@ import {
   getAttendanceHistory,
   getEmployeeAttendance,
   getTodayClockStatus,
+  getTodayLiveStatus,
 } from "../controllers/attendanceController.js";
 import { getMyAttendanceSummary } from "../controllers/internController.js";
 
@@ -31,6 +32,7 @@ router.get("/my/summary", protectEmployee, getMyAttendanceSummary);
 router.get("/admin/daily", protect, adminOnly, getDailyAttendance);
 router.get("/admin/employee/:employeeId/attendance", protect, adminOnly, getEmployeeAttendance);
 router.get("/admin/history", protect, adminOnly, getAttendanceHistory);
+router.get("/admin/live-status", protect, adminOnly, getTodayLiveStatus); // batched; before /:employeeId
 router.get("/:employeeId/today", protect, adminOnly, getTodayClockStatus);
 
 export default router;

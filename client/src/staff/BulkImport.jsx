@@ -6,7 +6,8 @@ import {
   FileSpreadsheet, FileText, UploadCloud, CheckCircle2, XCircle, Download, RotateCcw, History, KeyRound, AlertTriangle,
 } from "lucide-react";
 import { format } from "date-fns";
-import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, EmptyState, Tabs, ConfirmDialog } from "../employee/ui";
+import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, EmptyState, Tabs, ConfirmDialog, ProgressBar } from "../employee/ui";
+import { waitForJob, newIdempotencyKey } from "../config/api";
 import { DEPARTMENTS } from "../constants/departments";
 import { downloadTemplate, parseInternFile, downloadFailedRows, downloadCredentials, exportInterns } from "./fileUtils";
 import CredentialsDialog from "./CredentialsDialog";
@@ -39,6 +40,8 @@ const BulkImport = ({ api }) => {
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState(null);
   const [creds, setCreds] = useState(null);
+  const [progress, setProgress] = useState(null); // { done, total, status } while a job runs
+  const idemKey = useRef(newIdempotencyKey());
   const [history, setHistory] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -71,6 +74,7 @@ const BulkImport = ({ api }) => {
       if (parsed.rows.length > MAX_ROWS) { toast.error(`At most ${MAX_ROWS} rows per import — split the file`); return; }
       if (parsed.missingRequired.length) return; // shown inline
       const res = await api("/interns/import/preview", { method: "POST", body: { rows: parsed.rows } });
+      idemKey.current = newIdempotencyKey(); // one key per previewed file
       setPreview(res);
       setTab(res.valid.length ? "valid" : "invalid");
     } catch (err) {
@@ -80,12 +84,21 @@ const BulkImport = ({ api }) => {
     }
   };
 
+  // Imports run as a background job: the request returns at once and the
+  // page follows the job's progress (safe to retry; never imports twice).
   const runImport = async () => {
     setImporting(true);
     try {
-      const res = await api("/interns/import/commit", { method: "POST", body: { rows, fileName: file?.name } });
-      setResult(res);
+      const queued = await api("/interns/import/commit?async=1", {
+        method: "POST", body: { rows, fileName: file?.name }, idempotencyKey: idemKey.current,
+      });
       setConfirming(false);
+      setProgress({ done: 0, total: rows.length, status: queued.status });
+      const final = await waitForJob(api, queued.jobId, (job) =>
+        setProgress({ done: job.progress?.done || 0, total: job.progress?.total || rows.length, status: job.status }));
+      if (final.job.status === "failed") throw new Error(final.job.error || "The import failed. Please try again.");
+      const res = { ...final.job.result, credentials: final.credentials || [] };
+      setResult(res);
       setPreview(null);
       toast.success(`Imported ${res.summary.imported} intern${res.summary.imported === 1 ? "" : "s"}`);
       if (res.credentials.length) setCreds(res.credentials);
@@ -94,6 +107,7 @@ const BulkImport = ({ api }) => {
       toast.error(err.message);
     } finally {
       setImporting(false);
+      setProgress(null);
     }
   };
 
@@ -214,9 +228,18 @@ const BulkImport = ({ api }) => {
                 </table>
               )}
             </div>
+            {progress && (
+              <div className="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3" role="status" aria-live="polite">
+                <div className="mb-2 flex justify-between text-sm text-violet-900">
+                  <span>{progress.status === "pending" ? "Queued…" : "Importing…"}</span>
+                  <span>{progress.done} / {progress.total}</span>
+                </div>
+                <ProgressBar value={progress.total ? (progress.done / progress.total) * 100 : 0} label="Import progress" />
+              </div>
+            )}
             <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="secondary" icon={RotateCcw} onClick={reset}>Choose another file</Button>
-              <Button icon={UploadCloud} disabled={!preview.valid.length} onClick={() => setConfirming(true)}>
+              <Button variant="secondary" icon={RotateCcw} onClick={reset} disabled={importing}>Choose another file</Button>
+              <Button icon={UploadCloud} disabled={!preview.valid.length || importing} loading={importing} onClick={() => setConfirming(true)}>
                 Import {preview.valid.length} valid row{preview.valid.length === 1 ? "" : "s"}
               </Button>
             </div>

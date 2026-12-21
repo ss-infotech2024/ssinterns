@@ -1,6 +1,6 @@
 // src/models/Admin.js
 import mongoose from "mongoose";
-import bcrypt from "bcryptjs";
+import { hashPassword, verifyPassword } from "../utils/passwordHash.js";
 
 const adminSchema = new mongoose.Schema(
   {
@@ -31,13 +31,13 @@ const adminSchema = new mongoose.Schema(
 // Hash password before save
 adminSchema.pre("save", async function (next) {
   if (!this.isModified("password")) return next();
-  this.password = await bcrypt.hash(this.password, 12);
+  this.password = await hashPassword(this.password);
   next();
 });
 
 // Compare password method
 adminSchema.methods.comparePassword = async function (candidate) {
-  return bcrypt.compare(candidate, this.password);
+  return verifyPassword(candidate, this.password);
 };
 
 export default mongoose.model("Admin", adminSchema);

@@ -1,6 +1,6 @@
 // The COMMON intern database view, shared by the admin and employer dashboards.
 // `api` is adminFetch or employerFetch; the server decides what each role may do.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import {
   Plus, Search, Users, Pencil, Trash2, Eye, ChevronLeft, ChevronRight, Download, Mail, Phone, GraduationCap, History,
@@ -13,6 +13,7 @@ import { DEPARTMENTS } from "../constants/departments";
 import { WORK_MODES, workModeInfo } from "../constants/workModes";
 import CredentialsDialog from "./CredentialsDialog";
 import { exportInterns } from "./fileUtils";
+import { newIdempotencyKey } from "../config/api";
 
 const PAGE_SIZE = 20;
 const deptName = (id) => DEPARTMENTS.find((d) => d.id === Number(id))?.name || "—";
@@ -31,9 +32,12 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState([]);
   const [saving, setSaving] = useState(false);
+  // Same key for every click of this dialog's submission -> created once
+  const idemKey = useRef(newIdempotencyKey());
 
   useEffect(() => {
     if (!open) return;
+    idemKey.current = newIdempotencyKey();
     setErrors([]);
     setForm(editing ? {
       ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, initial[k] ?? ""])),
@@ -60,11 +64,12 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
       const body = { ...form, internshipEndDate: form.internshipEndDate || (editing ? null : undefined), graduationYear: form.graduationYear || undefined };
       const res = editing
         ? await api(`/interns/${initial._id}`, { method: "PATCH", body })
-        : await api("/interns", { method: "POST", body });
+        : await api("/interns", { method: "POST", body, idempotencyKey: idemKey.current });
       toast.success(editing ? "Intern updated" : "Intern added");
       onSaved(res, editing);
       onClose(true);
     } catch (err) {
+      idemKey.current = newIdempotencyKey(); // corrected resubmission is a new request
       setErrors(err.data?.errors || [err.message]);
     } finally {
       setSaving(false);

@@ -184,3 +184,15 @@ export const makeLoginId = (email, taken) => {
 
 // What staff (admins and employers) may see about an intern: no password or salary data
 export const STAFF_HIDDEN_FIELDS = "-password -salary -pendingSalary -paidSalary";
+
+// Serialises account creation for the same email / mobile number within this
+// instance, so "check for duplicates, then insert" can't race. Locks are taken
+// in a fixed order (email, then phone) so they can't deadlock. Across several
+// instances the unique indexes (scripts/ensure-indexes.js) are the backstop.
+import { withKeyLock } from "./keyLock.js";
+export const withIdentityLock = ({ email, phone }, fn) => {
+  const e = String(email || "").trim().toLowerCase();
+  const p = phoneKey(phone);
+  const byPhone = p.length >= 10 ? () => withKeyLock(`intern-phone:${p}`, fn) : fn;
+  return e ? withKeyLock(`intern-email:${e}`, byPhone) : byPhone();
+};

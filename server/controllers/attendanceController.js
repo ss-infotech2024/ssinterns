@@ -3,13 +3,19 @@ import Employee from "../models/employeeModel.js";
 import { startOfDay, endOfDay, format } from "date-fns";
 
 import { isWithinAllowedRadius } from "../utils/isWithinAllowedRadius.js";
+import { withKeyLock } from "../utils/keyLock.js";
+
+// One clock-in/out at a time per intern: a double tap or a retried request
+// waits for the first and then sees its result (no duplicate day records).
+export const clockIn = (req, res) => withKeyLock(`att:${req.employee._id}`, () => clockInUnlocked(req, res));
+export const clockOut = (req, res) => withKeyLock(`att:${req.employee._id}`, () => clockOutUnlocked(req, res));
 const getDayRange = (dateStr) => {
   const d = new Date(dateStr);
   return { start: startOfDay(d), end: endOfDay(d) };
 };
 
 /* ----------------------- CLOCK-IN ----------------------- */
-export const clockIn = async (req, res) => {
+const clockInUnlocked = async (req, res) => {
   try {
     const employeeId = req.employee._id;
     const { latitude, longitude, locationName } = req.body;
@@ -120,6 +126,10 @@ export const clockIn = async (req, res) => {
     });
 
   } catch (err) {
+    // Unique (employeeId, date) index rejected a concurrent duplicate
+    if (err.code === 11000) {
+      return res.status(400).json({ success: false, message: "Already clocked in. Please clock out first." });
+    }
     console.error("Clock-in error:", err);
     return res.status(500).json({
       success: false,
@@ -131,7 +141,7 @@ export const clockIn = async (req, res) => {
 
 
 /* ----------------------- CLOCK-OUT ----------------------- */
-export const clockOut = async (req, res) => {
+const clockOutUnlocked = async (req, res) => {
   try {
     const employeeId = req.employee._id;
     const today = getDayRange(new Date());
@@ -639,4 +649,23 @@ export  const getTodayClockStatus = async (req, res) => {
     console.error("Today status error:", err);
     res.status(500).json({ success: false, isClockedIn: false });
   }
+};
+/* ------------------- LIVE STATUS (admin, batched) -------------------
+ * One query for everyone's clock-in state today. Replaces the admin pages'
+ * old pattern of two requests PER employee (~500 requests per page view). */
+export const getTodayLiveStatus = async (req, res) => {
+  const today = getDayRange(new Date());
+  const records = await Attendance.find({ date: { $gte: today.start, $lte: today.end } })
+    .select("employeeId clockIn clockOut status")
+    .lean();
+  const status = {};
+  for (const r of records) {
+    status[String(r.employeeId)] = {
+      isClockedIn: !!(r.clockIn && !r.clockOut),
+      clockIn: r.clockIn || null,
+      clockOut: r.clockOut || null,
+      status: r.status,
+    };
+  }
+  res.json({ success: true, date: format(today.start, "yyyy-MM-dd"), status });
 };

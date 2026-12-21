@@ -1,9 +1,9 @@
 // Public intern registration form (no login), reached via QR code:
 //   /intern-registration/:formId
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, Loader2, Lock, AlertTriangle } from "lucide-react";
-import { API_BASE } from "../config/api";
+import { API_BASE, newIdempotencyKey } from "../config/api";
 
 const YEARS = Array.from({ length: 12 }, (_, i) => new Date().getFullYear() - 4 + i);
 const MODES = [["WFO", "Work From Office"], ["WFH", "Work From Home"], ["Hybrid", "Hybrid"]];
@@ -67,6 +67,8 @@ const InternRegistrationForm = () => {
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
   const [done, setDone] = useState(false);
+  // Double taps / flaky mobile networks: one submission is recorded once
+  const idemKey = useRef(newIdempotencyKey());
 
   useEffect(() => {
     fetch(`${API_BASE}/public/registration-forms/${encodeURIComponent(formId)}`)
@@ -97,7 +99,7 @@ const InternRegistrationForm = () => {
     try {
       const r = await fetch(`${API_BASE}/public/registration-forms/${encodeURIComponent(formId)}/submit`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey.current },
         body: JSON.stringify(values),
       });
       const d = await r.json().catch(() => ({}));
@@ -105,6 +107,7 @@ const InternRegistrationForm = () => {
       setDone(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
+      if (err.message !== "Failed to fetch") idemKey.current = newIdempotencyKey(); // retry a network failure with the same key
       setServerError(err.message === "Failed to fetch" ? "Can't reach the server. Check your connection and try again." : err.message);
     } finally {
       setSubmitting(false);

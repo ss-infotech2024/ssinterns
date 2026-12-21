@@ -31,8 +31,9 @@ import TaskAdmin from "../pages/TaskAdmin";
 import EmployersAdmin from "../pages/EmployersAdmin";
 import RegistrationFormsAdmin from "../pages/RegistrationFormsAdmin";
 import ActivityLogs from "../pages/ActivityLogs";
+import SystemHealth from "../pages/SystemHealth";
 import { AdminBulkImport, AdminRegistrations } from "../pages/StaffAdminPages";
-import { Building2, FileUp, QrCode, Inbox, ScrollText } from "lucide-react";
+import { Building2, FileUp, QrCode, Inbox, ScrollText, HeartPulse } from "lucide-react";
 
 const BASE_PATH = "/admin/dashboard";
 const COLLAPSE_KEY = "adminSidebarCollapsed";
@@ -45,6 +46,7 @@ const menuItems = [
   { path: "qr-forms", label: "QR Registration", icon: QrCode },
   { path: "employers", label: "Employers", icon: Building2 },
   { path: "activity", label: "Activity Log", icon: ScrollText },
+  { path: "system-health", label: "System Health", icon: HeartPulse },
   // { path: "student-management", label: "Students", icon: GiGraduateCap },
   { path: "monitoring-task", label: "Tasks", icon: FaTasks },
   { path: "announcements", label: "Announcements", icon: HiOutlineSpeakerphone },
@@ -331,6 +333,7 @@ const DashboardAdmin = () => {
               <Route path="qr-forms" element={<RegistrationFormsAdmin />} />
               <Route path="employers" element={<EmployersAdmin />} />
               <Route path="activity" element={<ActivityLogs />} />
+              <Route path="system-health" element={<SystemHealth />} />
               <Route path="student-management" element={<StudentManagement />} />
               <Route path="employees" element={<EmployeeManagement />} />
               <Route path="monitoring-task" element={<TaskAdmin />} />

@@ -6,7 +6,7 @@ import Employee from "../models/employeeModel.js";
 import ImportBatch from "../models/importBatchModel.js";
 import ActivityLog from "../models/activityLogModel.js";
 import {
-  normalizeIntern, loadDuplicateIndex, duplicateErrors, makeLoginId, phoneKey, INTERN_FIELDS, STAFF_HIDDEN_FIELDS,
+  normalizeIntern, loadDuplicateIndex, duplicateErrors, makeLoginId, phoneKey, INTERN_FIELDS, STAFF_HIDDEN_FIELDS, withIdentityLock,
 } from "../utils/internData.js";
 import { encryptPassword, generatePassword } from "../utils/internPassword.js";
 import { logActivity } from "../utils/activity.js";
@@ -94,6 +94,7 @@ export const createIntern = async (req, res) => {
   const { data, errors } = normalizeIntern(req.body || {});
   if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
 
+  return withIdentityLock(data, async () => {
   const index = await loadDuplicateIndex();
   const dup = duplicateErrors(data, index);
   if (dup.length) return res.status(409).json({ success: false, message: dup[0], errors: dup });
@@ -106,9 +107,10 @@ export const createIntern = async (req, res) => {
     });
     res.status(201).json({ success: true, intern: toStaffView(intern.toObject()), credentials });
   } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ success: false, message: "Email or login ID already exists" });
+    if (err.code === 11000) return res.status(409).json({ success: false, message: "Email, mobile number or login ID already exists" });
     throw err;
   }
+  });
 };
 
 /* ------------------------------ UPDATE ------------------------------ */
@@ -227,35 +229,55 @@ export const previewImport = async (req, res) => {
   res.json({ success: true, total: rows.length, valid, invalid });
 };
 
-export const commitImport = async (req, res) => {
-  const rows = readRows(req, res);
-  if (!rows) return;
-  const fileName = String(req.body?.fileName || "upload").slice(0, 255);
-
-  // Re-validate on the server; never trust the preview the client sends back
-  const index = await loadDuplicateIndex();
-  const { valid, invalid } = validateRows(rows, index);
-
-  const credentials = [];
+/**
+ * Import validated rows into the common intern database.
+ * Shared by the synchronous endpoint and the background job handler.
+ * With a jobId it is retry-safe: rows a previous attempt of the same job
+ * already saved are recognised (importJob field) instead of duplicated, and
+ * each generated login is handed to onCredential as soon as it exists.
+ */
+export const performImport = async ({ rows, fileName, actor, jobId = null, onProgress, onCredential }) => {
   const created = [];
+  const credentials = [];
+  let pending = rows;
+
+  if (jobId) {
+    const already = await Employee.find({ importJob: jobId }).select("_id email").lean();
+    const done = new Set(already.map((e) => e.email));
+    created.push(...already.map((e) => e._id));
+    pending = rows.filter((r) => !done.has(String(r?.email || "").trim().toLowerCase()));
+  }
+
+  // Re-validate on the server; never trust a preview the client sends back
+  const index = await loadDuplicateIndex();
+  const { valid, invalid } = validateRows(pending, index);
   const failed = [...invalid];
 
-  // Insert one by one so a race (e.g. someone added the same email meanwhile)
-  // fails just that row instead of the whole import
+  // One by one so a race (someone adds the same email meanwhile) fails just
+  // that row; the unique email index makes the outcome correct either way
+  let n = 0;
   for (const { row, data } of valid) {
-    const { doc, credentials: cred } = buildIntern(data, index, req.actor, "import");
+    const { doc, credentials: cred } = buildIntern(data, index, actor, "import");
+    if (jobId) doc.importJob = jobId;
     try {
-      const intern = await Employee.create(doc);
+      const intern = await withIdentityLock(data, async () => {
+        const clash = await Employee.exists({ $or: [{ email: data.email }, ...(phoneKey(data.phone).length >= 10 ? [{ phoneKey: phoneKey(data.phone) }] : [])] });
+        if (clash) { const e = new Error("dup"); e.code = 11000; throw e; }
+        return Employee.create(doc);
+      });
       created.push(intern._id);
-      credentials.push({ row, ...cred });
+      const c = { row, ...cred };
+      credentials.push(c);
+      if (onCredential) await onCredential(c);
     } catch (err) {
       failed.push({ row, data, errors: [err.code === 11000 ? "Email or login ID already exists" : "Could not save this row"] });
     }
+    if (onProgress && (++n % 10 === 0 || n === valid.length)) await onProgress(n + (rows.length - pending.length), rows.length);
   }
   failed.sort((a, b) => a.row - b.row);
 
   const batch = await ImportBatch.create({
-    importedBy: { ...by(req.actor), email: req.actor.email },
+    importedBy: { ...by(actor), email: actor.email },
     fileName,
     totalRows: rows.length,
     imported: created.length,
@@ -263,19 +285,39 @@ export const commitImport = async (req, res) => {
     failedRows: failed.slice(0, 500),
     internIds: created,
   });
-  await logActivity(req.actor, {
+  await logActivity(actor, {
     action: "intern.import", entity: "import", entityId: batch._id,
     summary: `Imported ${created.length} of ${rows.length} interns from ${fileName}`,
     details: { imported: created.length, failed: failed.length },
   });
+  return { batchId: batch._id, summary: { total: rows.length, imported: created.length, failed: failed.length }, failed, credentials };
+};
 
-  res.status(created.length ? 201 : 200).json({
+export const commitImport = async (req, res) => {
+  const rows = readRows(req, res);
+  if (!rows) return;
+  const fileName = String(req.body?.fileName || "upload").slice(0, 255);
+
+  // ?async=1 -> run as a background job and return immediately (HTTP 202).
+  // The same file queued twice while the first is still running returns the
+  // existing job instead of importing twice.
+  if (req.query.async === "1") {
+    const { enqueue, hashOf } = await import("../jobs/queue.js");
+    const { job, duplicate } = await enqueue({
+      type: "intern-import",
+      payload: { rows, fileName },
+      dedupeKey: `import:${req.actor.id}:${hashOf(rows)}`,
+      createdBy: { ...by(req.actor), email: req.actor.email },
+      total: rows.length,
+    });
+    return res.status(202).json({ success: true, jobId: job._id, status: job.status, duplicate });
+  }
+
+  const result = await performImport({ rows, fileName, actor: req.actor });
+  res.status(result.summary.imported ? 201 : 200).json({
     success: true,
-    batchId: batch._id,
-    summary: { total: rows.length, imported: created.length, failed: failed.length },
-    failed,
+    ...result,
     // Generated logins are returned once (not stored in plain text) so they can be shared
-    credentials,
   });
 };
 

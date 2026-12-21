@@ -102,36 +102,21 @@ const EmployeeManagement = () => {
     { value: "offline-first", label: "Offline First" }
   ];
 
-  // === LIVE STATUS CHECK ===
-  const checkLiveStatus = async (employeeId) => {
-    if (!employeeId) return false;
+
+  // One batched request for everyone's status today (was 2 requests per employee)
+  const fetchAllLiveStatus = async (list) => {
     try {
-      const res = await fetch(`${API_URL}/status/${employeeId}/today`, {
+      const res = await fetch(`${API_URL}/attendance/admin/live-status`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.ok) {
-        const data = await res.json();
-        return data.isActive === true || data.isClockedIn === true;
-      }
-    } catch (err) { }
-    try {
-      const res = await fetch(`${API_URL}/attendance/${employeeId}/today`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.isClockedIn === true || (data.attendanceRecord?.clockIn && !data.attendanceRecord?.clockOut);
-      }
-    } catch (err) { }
-    return false;
+      if (!res.ok) return {};
+      const { status = {} } = await res.json();
+      return Object.fromEntries(list.map((emp) => [emp._id, !!status[emp._id]?.isClockedIn]));
+    } catch {
+      return {};
+    }
   };
 
-  const fetchAllLiveStatus = async (list) => {
-    const results = await Promise.all(
-      list.map(emp => checkLiveStatus(emp._id).then(status => ({ id: emp._id, isOnline: status })))
-    );
-    return Object.fromEntries(results.map(r => [r.id, r.isOnline]));
-  };
 
   // === FETCH EMPLOYEES WITH LIVE STATUS ===
   const fetchEmployees = async () => {

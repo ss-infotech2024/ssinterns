@@ -2,6 +2,7 @@
 // Intern workflow: overview, task submission & review, notifications,
 // announcements, attendance summaries and the admin internship overview.
 import mongoose from "mongoose";
+import { cached } from "../utils/cache.js";
 import { startOfDay, endOfDay, addDays, startOfMonth } from "date-fns";
 import Employee from "../models/employeeModel.js";
 import Task from "../models/taskModel.js";
@@ -586,8 +587,21 @@ export const getInternProgressAdmin = async (req, res) => {
 /* =====================================================================
    ADMIN: INTERNSHIP OVERVIEW (dashboard statistics)
    ===================================================================== */
+// The dashboard is read by every admin and is expensive (whole-dataset
+// statistics), so it is computed at most once per ADMIN_OVERVIEW_CACHE_MS and
+// shared by all concurrent callers.
+const OVERVIEW_TTL_MS = Number(process.env.ADMIN_OVERVIEW_CACHE_MS) || 20_000;
 export const getAdminOverview = async (req, res) => {
   try {
+    res.json(await cached("admin-overview", OVERVIEW_TTL_MS, buildAdminOverview));
+  } catch (err) {
+    console.error("Admin overview error:", err);
+    res.status(500).json({ success: false, message: "Could not load overview" });
+  }
+};
+
+const buildAdminOverview = async () => {
+  {
     const now = new Date();
     const todayStart = startOfDay(now);
     const todayEnd = endOfDay(now);
@@ -669,7 +683,7 @@ export const getAdminOverview = async (req, res) => {
     const presentActive = [...presentToday].filter((id) => activeIds.has(id)).length;
     const clockedInNow = todayRecords.filter((r) => r.clockIn && !r.clockOut).length;
 
-    res.json({
+    return {
       success: true,
       generatedAt: now,
       interns: {
@@ -706,9 +720,6 @@ export const getAdminOverview = async (req, res) => {
       needsAttention: perIntern.filter((p) => p.reasons.length).sort((a, b) => b.reasons.length - a.reasons.length).slice(0, 8),
       reviewQueue,
       recentActivity: recentTasks
-    });
-  } catch (err) {
-    console.error("Admin overview error:", err);
-    res.status(500).json({ success: false, message: "Could not load overview" });
+    };
   }
 };

@@ -8,7 +8,7 @@ import {
 } from "../controllers/registrationController.js";
 import { listActivity } from "../controllers/activityController.js";
 import { staffOnly, adminOnlyStaff } from "../middleware/roles.js";
-import { rateLimit } from "../utils/rateLimit.js";
+import { registrationSubmitLimit, publicReadLimit } from "../middleware/limits.js";
 
 export const registrationRouter = Router();
 registrationRouter.get("/forms", ...adminOnlyStaff, listForms);
@@ -21,12 +21,5 @@ registrationRouter.post("/submissions/:id/reject", ...staffOnly, rejectRegistrat
 registrationRouter.get("/activity", ...adminOnlyStaff, listActivity);
 
 export const publicRouter = Router();
-const readLimiter = rateLimit({ windowMs: 60 * 1000, max: 60, keyPrefix: "form-read" });
-// Generous enough for a classroom sharing one Wi-Fi IP; duplicate checks and
-// the honeypot stop repeat spam. Override with REGISTRATION_RATE_LIMIT.
-const submitLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, max: Number(process.env.REGISTRATION_RATE_LIMIT) || 30, keyPrefix: "form-submit",
-  message: "Too many submissions from this network. Please try again later.",
-});
-publicRouter.get("/registration-forms/:formId", readLimiter, getPublicForm);
-publicRouter.post("/registration-forms/:formId/submit", submitLimiter, submitRegistration);
+publicRouter.get("/registration-forms/:formId", publicReadLimit, getPublicForm);
+publicRouter.post("/registration-forms/:formId/submit", ...registrationSubmitLimit, submitRegistration);

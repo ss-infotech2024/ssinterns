@@ -64,6 +64,10 @@ const employeeSchema = new mongoose.Schema(
       role: { type: String, enum: ["admin", "employer"] },
       name: { type: String }
     },
+    // Background import job that created this record (makes job retries idempotent)
+    importJob: { type: mongoose.Schema.Types.ObjectId },
+    // Last 10 digits of phone, for duplicate detection (set automatically)
+    phoneKey: { type: String },
     // Soft delete: hidden everywhere and unable to log in, but restorable
     deletedAt: { type: Date, default: null },
     deletedBy: {
@@ -80,6 +84,18 @@ const employeeSchema = new mongoose.Schema(
 );
 
 employeeSchema.index({ deletedAt: 1, createdAt: -1 });
+employeeSchema.index({ phoneKey: 1 });          // duplicate checks (unique version: scripts/ensure-indexes.js)
+employeeSchema.index({ importJob: 1 }, { sparse: true });
+employeeSchema.index({ employeeType: 1, status: 1 });
+
+// Keep phoneKey in sync with phone on every save
+employeeSchema.pre("save", function (next) {
+  if (this.isModified("phone") || this.phoneKey === undefined) {
+    const digits = String(this.phone || "").replace(/\D/g, "");
+    this.phoneKey = digits.length >= 10 ? digits.slice(-10) : undefined;
+  }
+  next();
+});
 
 /* ===============================
    VIRTUALS

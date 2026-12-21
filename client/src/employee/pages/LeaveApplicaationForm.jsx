@@ -51,7 +51,8 @@ export default function LeaveApplicationForm() {
   useEffect(() => {
     if (token) {
       fetchMyLeaves();
-      const interval = setInterval(fetchMyLeaves, 10000);
+      // Refresh once a minute, and only while the tab is visible
+      const interval = setInterval(() => { if (document.visibilityState === "visible") fetchMyLeaves(); }, 60000);
       return () => clearInterval(interval);
     }
   }, [token]);

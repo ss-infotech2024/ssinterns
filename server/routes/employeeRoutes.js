@@ -15,13 +15,14 @@ import {
 import { protectEmployee } from "../middleware/authEmployee.js";
 import { protect, adminOnly } from "../middleware/auth.js";
 import { protectAny } from "../middleware/authAny.js";
+import { loginLimit } from "../middleware/limits.js";
 
 const router = Router();
 const admin = [protect, adminOnly];
 
 // PUBLIC ROUTES
-router.post("/login", login);
-router.post("/register/intern", selfRegisterIntern); // needs a valid QR invite token
+router.post("/login", ...loginLimit, login);
+router.post("/register/intern", ...loginLimit, selfRegisterIntern); // needs a valid QR invite token
 
 // Admin issues the QR invite token
 router.post("/intern-invite", ...admin, createInternInvite);

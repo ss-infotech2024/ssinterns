@@ -84,7 +84,8 @@ export default function AdminExpenseDashboard() {
 
   useEffect(() => {
     if (token) fetchExpenses();
-    const interval = setInterval(fetchExpenses, 15000);
+    // Skip refreshes while the tab is in the background
+    const interval = setInterval(() => { if (document.visibilityState === "visible") fetchExpenses(); }, 30000);
     return () => clearInterval(interval);
   }, [token]);
 

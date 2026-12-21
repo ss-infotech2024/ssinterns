@@ -8,6 +8,7 @@ import { loadDuplicateIndex, phoneKey } from "../utils/internData.js";
 import mongoose from "mongoose";
 import { startOfMonth } from "date-fns";
 import { computeTaskStats, computeAttendanceStats, performanceScore } from "../utils/internMetrics.js";
+import { taskStatsByEmployee, attendanceWeightByEmployee, attendancePercent } from "../utils/statsAggregates.js";
 import { notify, assignTaskAdmin } from "./internController.js";
 
 const TASK_TYPES = ["Daily", "Weekly", "Monthly", "Project"];
@@ -154,39 +155,28 @@ export const getAll = async (req, res) => {
       .sort({ createdAt: -1 })
       .lean();
 
+    // Per-intern stats come from MongoDB aggregations (cached ~30 s, shared by
+    // concurrent requests) instead of loading every task/attendance document.
     const now = new Date();
     const monthStart = startOfMonth(now);
-    const [tasks, monthAttendance] = await Promise.all([
-      Task.find({}).select("employeeId status reviewStatus dueDate submissions assignedBy").lean(),
-      Attendance.find({ date: { $gte: monthStart } }).select("employeeId date status hoursWorked").lean()
+    const [taskStatsMap, attMap] = await Promise.all([
+      taskStatsByEmployee(now),
+      attendanceWeightByEmployee(monthStart, now),
     ]);
-
-    const group = (rows) => rows.reduce((m, r) => {
-      const k = String(r.employeeId);
-      (m[k] ||= []).push(r);
-      return m;
-    }, {});
-    const tasksBy = group(tasks);
-    const attBy = group(monthAttendance);
 
     const employeesWithDetails = employees.map((emp) => {
       const k = String(emp._id);
-      const taskStats = computeTaskStats(tasksBy[k] || [], now);
-      const att = computeAttendanceStats(attBy[k] || [], {
+      const ts = taskStatsMap[k] || { total: 0, completed: 0, inReview: 0, overdue: 0, completionRate: 0 };
+      const attPct = attendancePercent(attMap[k], {
         from: monthStart, to: now, joiningDate: emp.joiningDate, endDate: emp.internshipEndDate
       });
       return {
         ...emp,
         workMode: workModeOf(emp),
-        performance: performanceScore(taskStats.completionRate, att.percentage),
-        attendancePercentage: att.percentage ?? 0,
-        taskCompletion: taskStats.completionRate,
-        taskStats: {
-          total: taskStats.total,
-          completed: taskStats.completed,
-          inReview: taskStats.inReview,
-          overdue: taskStats.overdue
-        }
+        performance: performanceScore(ts.completionRate, attPct),
+        attendancePercentage: attPct ?? 0,
+        taskCompletion: ts.completionRate,
+        taskStats: { total: ts.total, completed: ts.completed, inReview: ts.inReview, overdue: ts.overdue }
       };
     });
 

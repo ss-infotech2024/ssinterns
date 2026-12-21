@@ -92,8 +92,11 @@ const NotificationBell = () => {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 60_000);
-    return () => clearInterval(id);
+    // Notifications: refresh every minute while visible, and on returning to the tab
+    const id = setInterval(() => { if (document.visibilityState === "visible") load(); }, 60_000);
+    const onVisible = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVisible); };
   }, [load]);
 
   useEffect(() => {

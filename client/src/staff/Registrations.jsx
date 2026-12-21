@@ -1,5 +1,5 @@
 // Review public registration submissions: approve (creates the intern account) or reject.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Inbox, Search, Check, X, ExternalLink, ChevronLeft, ChevronRight } from "lucide-react";
 import { format, formatDistanceToNowStrict } from "date-fns";
@@ -9,13 +9,16 @@ import {
 import { DEPARTMENTS } from "../constants/departments";
 import { WORK_MODES, workModeInfo } from "../constants/workModes";
 import CredentialsDialog from "./CredentialsDialog";
+import { newIdempotencyKey } from "../config/api";
 
 const STATUS = { pending: ["Pending", "amber"], processing: ["Pending", "amber"], approved: ["Approved", "green"], rejected: ["Rejected", "red"] };
 
 const ApproveModal = ({ reg, api, onClose, onDone }) => {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
+  const idemKey = useRef(newIdempotencyKey());
   useEffect(() => {
+    idemKey.current = newIdempotencyKey();
     if (reg) setForm({ department: "3", joiningDate: new Date().toISOString().slice(0, 10), internshipEndDate: "", batch: "", workMode: reg.workMode || "WFO", position: reg.program || "Intern" });
   }, [reg]);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -24,11 +27,12 @@ const ApproveModal = ({ reg, api, onClose, onDone }) => {
     setSaving(true);
     try {
       const res = await api(`/registration/submissions/${reg._id}/approve`, {
-        method: "POST", body: { ...form, internshipEndDate: form.internshipEndDate || undefined },
+        method: "POST", body: { ...form, internshipEndDate: form.internshipEndDate || undefined }, idempotencyKey: idemKey.current,
       });
       toast.success(`${reg.fullName} approved`);
       onDone(res.credentials);
     } catch (err) {
+      idemKey.current = newIdempotencyKey();
       toast.error(err.message);
     } finally {
       setSaving(false);
