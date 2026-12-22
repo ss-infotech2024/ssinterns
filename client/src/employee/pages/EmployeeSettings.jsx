@@ -1,9 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "react-hot-toast";
-import { Mail, Phone, Briefcase, Building2, CalendarDays, Hourglass, KeyRound, Eye, EyeOff, Lock, Users, MapPin } from "lucide-react";
+import { Mail, Phone, Briefcase, Building2, CalendarDays, Hourglass, KeyRound, Eye, EyeOff, Lock, Users, MapPin, UserCheck } from "lucide-react";
 import { internFetch } from "../../config/api";
 import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, ErrorState, Field, inputClass } from "../ui";
 import { fmtDate, departmentName, workModeDisplay } from "../lib/format";
+import { TECHNOLOGIES, OTHER, listedTechnology } from "../../constants/technologies";
+
+// Editable profile fields (strings, as held by the form)
+const toForm = (e) => {
+  const program = String(e.program || "").trim();
+  const listed = listedTechnology(program);
+  return {
+    name: e.name || "", email: e.email || "", phone: e.phone || "",
+    tech: listed || (program ? OTHER : ""), otherTech: listed ? "" : program,
+    college: e.college || "", degree: e.degree || "", graduationYear: e.graduationYear ? String(e.graduationYear) : "",
+  };
+};
+const programOf = (f) => (f.tech === OTHER ? f.otherTech.trim() : f.tech);
+const THIS_YEAR = new Date().getFullYear();
+const YEARS = Array.from({ length: 16 }, (_, i) => THIS_YEAR + 4 - i);
 
 const STATUS_TONE = { Ongoing: "green", Completed: "violet", Discontinued: "slate" };
 const initials = (name = "") => name.split(" ").filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("") || "?";
@@ -32,7 +47,7 @@ const Profile = () => {
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ name: "", email: "", phone: "" });
+  const [form, setForm] = useState(toForm({}));
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
@@ -45,7 +60,7 @@ const Profile = () => {
     try {
       const res = await internFetch("/employee/me");
       setMe(res.employee);
-      setForm({ name: res.employee.name || "", email: res.employee.email || "", phone: res.employee.phone || "" });
+      setForm(toForm(res.employee));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -54,7 +69,8 @@ const Profile = () => {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const dirty = me && (form.name !== (me.name || "") || form.email !== (me.email || "") || form.phone !== (me.phone || ""));
+  const dirty = me && JSON.stringify(form) !== JSON.stringify(toForm(me));
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const saveProfile = async (e) => {
     e.preventDefault();
@@ -62,12 +78,17 @@ const Profile = () => {
     if (!form.name.trim()) next.name = "Name is required";
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) next.email = "Enter a valid email";
     if (form.phone.trim() && !/^[+\d][\d\s-]{6,19}$/.test(form.phone.trim())) next.phone = "Enter a valid phone number";
+    if (form.tech === OTHER && !form.otherTech.trim()) next.otherTech = "Type your technology";
     setErrors(next);
     if (Object.keys(next).length) return;
 
     setSaving(true);
     try {
-      const res = await internFetch("/employee/update-profile", { method: "PATCH", body: form });
+      const body = {
+        name: form.name, email: form.email, phone: form.phone, program: programOf(form),
+        college: form.college, degree: form.degree, graduationYear: form.graduationYear || null,
+      };
+      const res = await internFetch("/employee/update-profile", { method: "PATCH", body });
       const updated = { ...me, ...res.employee };
       setMe(updated);
       try {
@@ -77,8 +98,8 @@ const Profile = () => {
       } catch {
         // storage unavailable
       }
-      window.dispatchEvent(new Event("intern-profile-updated"));
-      toast.success("Profile updated");
+      window.dispatchEvent(new CustomEvent("intern-profile-updated", { detail: { profileMissing: updated.profileMissing || [] } }));
+      toast.success(updated.profileMissing?.length ? "Profile updated" : "Profile complete — thank you!");
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -124,6 +145,7 @@ const Profile = () => {
   const details = [
     { icon: Briefcase, label: "Role", value: me.position || "Intern" },
     { icon: Building2, label: "Department", value: departmentName(me.department) },
+    { icon: Briefcase, label: "Development / Technology", value: me.program || "Not set" },
     { icon: Users, label: "Batch", value: me.batch || "—" },
     { icon: MapPin, label: "Work mode", value: workModeDisplay(me.workMode).label },
     { icon: CalendarDays, label: "Joined", value: fmtDate(me.joiningDate) },
@@ -134,6 +156,16 @@ const Profile = () => {
   return (
     <div className="space-y-6">
       <PageHeader title="My Profile" description="Your internship details and account settings." />
+
+      {me.profileMissing?.length > 0 && (
+        <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+          <UserCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-medium">Please complete your profile</p>
+            <p className="mt-0.5">Still missing: {me.profileMissing.map((m) => m.label).join(", ")}. Fill them in under “Personal details” below and save.</p>
+          </div>
+        </div>
+      )}
 
       <Card className="p-5 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
@@ -148,7 +180,7 @@ const Profile = () => {
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500">
               <span className="inline-flex items-center gap-1.5"><Mail className="h-3.5 w-3.5" />{me.email}</span>
               {me.phone && <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5" />{me.phone}</span>}
-              <span>Login ID: <span className="font-medium text-slate-700">{me.loginId}</span></span>
+              <span>Login: <span className="font-medium text-slate-700">{me.loginId}</span></span>
             </div>
           </div>
         </div>
@@ -168,7 +200,7 @@ const Profile = () => {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Personal details" subtitle="Keep your contact information up to date" />
+          <CardHeader title="Personal details" subtitle="Keep your contact and academic details up to date" />
           <form onSubmit={saveProfile} className="space-y-4 p-5" noValidate>
             <Field label="Full name" htmlFor="p-name" error={errors.name} required>
               <input id="p-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputClass} maxLength={100} autoComplete="name" />
@@ -179,9 +211,35 @@ const Profile = () => {
             <Field label="Phone" htmlFor="p-phone" error={errors.phone}>
               <input id="p-phone" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inputClass} placeholder="+91 98765 43210" autoComplete="tel" />
             </Field>
+            <Field label="Development / Technology" htmlFor="p-tech">
+              <select id="p-tech" value={form.tech} onChange={set("tech")} className={inputClass}>
+                <option value="">Select technology…</option>
+                {TECHNOLOGIES.map((t) => <option key={t} value={t}>{t}</option>)}
+                <option value={OTHER}>Other (type it)</option>
+              </select>
+            </Field>
+            {form.tech === OTHER && (
+              <Field label="Your technology" htmlFor="p-tech-other" error={errors.otherTech}>
+                <input id="p-tech-other" value={form.otherTech} onChange={set("otherTech")} className={inputClass} maxLength={60} placeholder="e.g. Rust, Salesforce" />
+              </Field>
+            )}
+            <Field label="College" htmlFor="p-college">
+              <input id="p-college" value={form.college} onChange={set("college")} className={inputClass} maxLength={150} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Degree / course" htmlFor="p-degree">
+                <input id="p-degree" value={form.degree} onChange={set("degree")} className={inputClass} maxLength={100} placeholder="e.g. B.Tech, BCA" />
+              </Field>
+              <Field label="Graduation year" htmlFor="p-grad">
+                <select id="p-grad" value={form.graduationYear} onChange={set("graduationYear")} className={inputClass}>
+                  <option value="">Select year…</option>
+                  {[...new Set([...YEARS, ...(form.graduationYear ? [Number(form.graduationYear)] : [])])].sort((a, b) => b - a).map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </Field>
+            </div>
             <div className="flex gap-2">
               <Button type="submit" loading={saving} disabled={!dirty}>Save changes</Button>
-              {dirty && <Button variant="ghost" onClick={() => { setForm({ name: me.name || "", email: me.email || "", phone: me.phone || "" }); setErrors({}); }}>Discard</Button>}
+              {dirty && <Button variant="ghost" onClick={() => { setForm(toForm(me)); setErrors({}); }}>Discard</Button>}
             </div>
           </form>
         </Card>

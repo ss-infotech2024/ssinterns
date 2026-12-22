@@ -9,9 +9,9 @@ export const IMPORT_COLUMNS = [
   { header: "Full Name*", field: "name", example: "Riya Sharma" },
   { header: "Email*", field: "email", example: "riya.sharma@example.com" },
   { header: "Mobile*", field: "phone", example: "9876543210" },
-  { header: "Department*", field: "department", example: "Development" },
+  { header: "Department", field: "department", example: "Development" },
   { header: "Position", field: "position", example: "MERN Intern" },
-  { header: "Development / Technology*", field: "program", example: "MERN Stack" },
+  { header: "Development / Technology", field: "program", example: "MERN Stack" },
   { header: "Joining Date", field: "joiningDate", example: "05-01-2027" },
   { header: "Internship End Date", field: "internshipEndDate", example: "05-04-2027" },
   { header: "Work Mode", field: "workMode", example: "WFO" },
@@ -27,8 +27,8 @@ const NOTES = [
   ["• Columns marked * are required. One intern per row; keep the header row."],
   ["• Full Name: at least 2 letters (letters, spaces, . ' - only)."],
   ["• Mobile: 10-digit Indian mobile (starting 6-9, +91 optional), or + and country code for other countries."],
-  [`• Development / Technology: ${TECHNOLOGIES.join(", ")} — or type your own technology.`],
-  [`• Department: ${DEPARTMENTS.map((d) => d.name).join(", ")}`],
+  [`• Development / Technology (optional): ${TECHNOLOGIES.join(", ")} — or type your own technology.`],
+  [`• Department (optional, blank = Development): ${DEPARTMENTS.map((d) => d.name).join(", ")}`],
   ["• Work Mode: WFO, WFH or Hybrid (blank = WFO)."],
   ["• Dates: any one format for the whole file (e.g. DD-MM-YYYY, MM/DD/YYYY, YYYY-MM-DD, 25 Dec 2026) or Excel date cells. Choose the format when importing. Joining Date blank = today."],
   ["• College is optional. The intern logs in with their email; a blank Password is generated and shown after import."],
@@ -89,14 +89,14 @@ export const parseInternFile = async (file) => {
   // XLSX date cells stay serial numbers (no time-zone shifts)
   const wb = XLSX.read(buf, { type: "array", cellDates: false, raw: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
-  if (!sheet) return { rows: [], unknownHeaders: [], missingRequired: ["Full Name", "Email", "Mobile", "Department", "Development / Technology"] };
+  if (!sheet) return { rows: [], unknownHeaders: [], missingRequired: ["Full Name", "Email", "Mobile"] };
 
   const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: true, blankrows: false });
   const [headerRow = [], ...body] = matrix;
   const fields = headerRow.map((h) => HEADER_TO_FIELD[norm(h)] || null);
   const unknownHeaders = headerRow.filter((h, i) => String(h).trim() && !fields[i] && !RETIRED.has(norm(h)));
   const present = new Set(fields.filter(Boolean));
-  const missingRequired = [["name", "Full Name"], ["email", "Email"], ["phone", "Mobile"], ["department", "Department"], ["program", "Development / Technology"]]
+  const missingRequired = [["name", "Full Name"], ["email", "Email"], ["phone", "Mobile"]]
     .filter(([f]) => !present.has(f)).map(([, label]) => label);
 
   const rows = [];

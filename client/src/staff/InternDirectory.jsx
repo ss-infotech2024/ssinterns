@@ -88,9 +88,9 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
       const m = mobileError(form.phone);
       if (m) local.push(m);
     }
-    if (changed("program", program)) {
-      if (!tech) local.push("Choose a Development / Technology");
-      else if (tech === OTHER && !program) local.push("Type the technology for “Other”");
+    // Optional: the intern can fill it in from their profile
+    if (tech && changed("program", program)) {
+      if (tech === OTHER && !program) local.push("Type the technology for “Other”");
       else if (tech === OTHER && (letters(program) < 2 || !/^[\p{L}\p{N}][\p{L}\p{N}\s.+#/&()-]*$/u.test(program))) local.push("Enter a valid technology name (at least 2 letters)");
       else if (tech === OTHER && /^other$/i.test(program)) local.push("Type the actual technology instead of “Other”");
     }
@@ -142,7 +142,7 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
           <Field label="Full name" htmlFor="f-name" required><input id="f-name" value={form.name} onChange={set("name")} className={inputClass} maxLength={100} /></Field>
           <Field label="Email" htmlFor="f-email" required><input id="f-email" type="email" value={form.email} onChange={set("email")} className={inputClass} /></Field>
           <Field label="Mobile" htmlFor="f-phone" required><input id="f-phone" type="tel" value={form.phone} onChange={set("phone")} className={inputClass} placeholder="9876543210" /></Field>
-          <Field label="Department" htmlFor="f-dept" required>
+          <Field label="Department" htmlFor="f-dept" hint="Optional — Development if not chosen">
             <select id="f-dept" value={form.department} onChange={set("department")} className={inputClass}>
               {DEPARTMENTS.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
@@ -155,9 +155,9 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
           </Field>
           <Field label="Joining date" htmlFor="f-join"><input id="f-join" type="date" value={form.joiningDate} onChange={set("joiningDate")} className={inputClass} /></Field>
           <Field label="Internship end date" htmlFor="f-end"><input id="f-end" type="date" value={form.internshipEndDate} onChange={set("internshipEndDate")} className={inputClass} /></Field>
-          <Field label="Development / Technology" htmlFor="f-tech" required>
+          <Field label="Development / Technology" htmlFor="f-tech" hint="Optional — the intern can add it later">
             <select id="f-tech" value={tech} onChange={(e) => setTech(e.target.value)} className={inputClass}>
-              <option value="">Select technology…</option>
+              <option value="">Not specified</option>
               {TECHNOLOGIES.map((t) => <option key={t} value={t}>{t}</option>)}
               <option value={OTHER}>Other (type it)</option>
             </select>

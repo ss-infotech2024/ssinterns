@@ -3,8 +3,9 @@ import { Routes, Route, NavLink, Link, useNavigate, useLocation, Navigate } from
 import { Toaster, toast } from "react-hot-toast";
 import {
   LayoutDashboard, ListChecks, Send, CalendarCheck, TrendingUp, Megaphone, FileText, UserRound,
-  GraduationCap, QrCode, Users, Wallet, Bell, Menu, X, LogOut, ChevronDown, CheckCheck, Loader2,
+  GraduationCap, QrCode, Users, Wallet, Bell, Menu, X, LogOut, ChevronDown, CheckCheck, Loader2, UserCheck,
 } from "lucide-react";
+import { Modal, Button } from "../ui";
 
 // Pages
 import InternOverview from "../pages/InternOverview";
@@ -275,14 +276,47 @@ const DashboardEmployee = () => {
   const location = useLocation();
   const [employee, setEmployee] = useState(readStoredIntern);
 
+  // Profile details the intern still has to fill in (from /employee/me)
+  const [missing, setMissing] = useState([]);
+  const [promptOpen, setPromptOpen] = useState(false);
+
   // Keep the header in sync when the profile page saves changes
   useEffect(() => {
-    const sync = () => setEmployee(readStoredIntern());
+    const sync = (e) => {
+      setEmployee(readStoredIntern());
+      if (Array.isArray(e?.detail?.profileMissing)) setMissing(e.detail.profileMissing);
+    };
     window.addEventListener("intern-profile-updated", sync);
     return () => window.removeEventListener("intern-profile-updated", sync);
   }, []);
 
   const isIntern = employee?.employeeType === "Intern";
+
+  // After login, ask interns with an incomplete profile to complete it
+  // (once per login session; a banner stays until it is complete)
+  useEffect(() => {
+    if (!isIntern) return;
+    let cancelled = false;
+    internFetch("/employee/me")
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.employee?.profileMissing || [];
+        setMissing(list);
+        if (!list.length) return;
+        let key = "";
+        try {
+          key = `profilePrompted:${String(localStorage.getItem("employeeToken") || "").slice(-16)}`;
+          if (sessionStorage.getItem(key)) return;
+          sessionStorage.setItem(key, "1");
+        } catch {
+          // storage unavailable: still show the prompt
+        }
+        if (!location.pathname.startsWith(`${BASE}/profile`)) setPromptOpen(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isIntern]);
   const groups = useMemo(
     () => NAV.map((g) => ({ ...g, items: g.items.filter((i) => !(isIntern && i.interns === false)) })).filter((g) => g.items.length),
     [isIntern]
@@ -304,6 +338,22 @@ const DashboardEmployee = () => {
   return (
     <div className="min-h-screen bg-slate-50">
       <Toaster position="top-right" toastOptions={{ className: "text-sm", duration: 3500 }} />
+      <Modal
+        open={promptOpen}
+        onClose={() => setPromptOpen(false)}
+        title="Complete your profile"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPromptOpen(false)}>Later</Button>
+            <Button icon={UserCheck} onClick={() => { setPromptOpen(false); navigate(`${BASE}/profile`); }}>Complete profile</Button>
+          </>
+        }
+      >
+        <p className="text-sm text-slate-600">Welcome! Please add the following details to your profile:</p>
+        <ul className="mt-3 list-inside list-disc space-y-1 text-sm text-slate-800">
+          {missing.map((m) => <li key={m.field}>{m.label}</li>)}
+        </ul>
+      </Modal>
 
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200 bg-white lg:block">
@@ -357,6 +407,17 @@ const DashboardEmployee = () => {
               </p>
               <Link to="/employer/login" className="shrink-0 font-medium text-violet-700 hover:text-violet-900 hover:underline">
                 Go to employer sign-in →
+              </Link>
+            </div>
+          )}
+          {isIntern && missing.length > 0 && subPath !== "profile" && (
+            <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm sm:flex-row sm:items-center sm:justify-between" role="status">
+              <p className="flex gap-2 text-amber-900">
+                <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span><span className="font-medium">Complete your profile.</span> Missing: {missing.map((m) => m.label).join(", ")}.</span>
+              </p>
+              <Link to={`${BASE}/profile`} className="shrink-0 font-medium text-amber-800 hover:text-amber-950 hover:underline">
+                Complete profile →
               </Link>
             </div>
           )}

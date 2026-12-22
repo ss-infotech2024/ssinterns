@@ -199,10 +199,14 @@ export const Tabs = ({ tabs, value, onChange, className }) => (
 /* ---------- Overlays ---------- */
 const useOverlay = (open, onClose) => {
   const ref = useRef(null);
+  // Latest onClose without re-running the effect: callers often pass a new
+  // function each render, and re-running would steal focus from inputs
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return undefined;
     const prev = document.activeElement;
-    const onKey = (e) => e.key === "Escape" && onClose?.();
+    const onKey = (e) => e.key === "Escape" && closeRef.current?.();
     document.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -214,7 +218,7 @@ const useOverlay = (open, onClose) => {
       document.body.style.overflow = prevOverflow;
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
   return ref;
 };
 

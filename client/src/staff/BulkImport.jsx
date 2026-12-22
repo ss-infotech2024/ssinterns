@@ -187,7 +187,7 @@ const BulkImport = ({ api }) => {
 
       <div className="space-y-4">
         <Step n={1} title="Download a template" done={stage > 1}>
-          <p className="mb-3 text-sm text-slate-600">Columns marked * are required: Full Name, Email, Mobile, Department, Development / Technology. College is optional. Interns log in with their email; blank passwords are generated for you.</p>
+          <p className="mb-3 text-sm text-slate-600">Columns marked * are required: Full Name, Email, Mobile. Department, Development / Technology and College are optional (blank department = Development); interns are asked to complete their profile when they log in. Interns log in with their email; blank passwords are generated for you.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" icon={FileSpreadsheet} onClick={() => downloadTemplate("xlsx")}>Excel template (.xlsx)</Button>
             <Button variant="secondary" icon={FileText} onClick={() => downloadTemplate("csv")}>CSV template</Button>
