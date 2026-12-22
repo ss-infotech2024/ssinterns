@@ -7,7 +7,7 @@ import { downloadCredentials } from "./fileUtils";
 
 const CredentialsDialog = ({ open, onClose, credentials = [], title = "Login details", fileBase = "intern", note }) => {
   const copyAll = async () => {
-    const text = credentials.map((c) => `${c.name} — Login ID: ${c.loginId} — Password: ${c.password}`).join("\n");
+    const text = credentials.map((c) => `${c.name} — Login (email): ${c.loginId} — Password: ${c.password}`).join("\n");
     try {
       await navigator.clipboard.writeText(text);
       toast.success("Copied");
@@ -39,7 +39,7 @@ const CredentialsDialog = ({ open, onClose, credentials = [], title = "Login det
       <div className="max-h-80 overflow-auto rounded-lg border border-slate-200">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
-            <tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Login ID</th><th className="px-3 py-2">Password</th></tr>
+            <tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Login (email)</th><th className="px-3 py-2">Password</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {credentials.map((c, i) => (

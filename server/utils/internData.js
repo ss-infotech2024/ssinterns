@@ -3,6 +3,7 @@
 // Used by single create/update, bulk import and registration approval so every
 // path applies the same rules.
 import Employee, { WORK_MODES } from "../models/employeeModel.js";
+import { parseDateWithFormat, dateError } from "./dateParse.js";
 
 // Keep in sync with client/src/constants/departments.js
 export const DEPARTMENTS = [
@@ -14,13 +15,64 @@ export const DEPARTMENTS = [
   { id: 6, name: "Operations" },
 ];
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const LOGIN_RE = /^[a-zA-Z0-9._-]{3,50}$/;
+const EMAIL_RE = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+// Letters (any language), spaces and . ' - ; at least two letters overall
+const NAME_RE = /^[\p{L}][\p{L}\p{M}\s.'-]*$/u;
+const letterCount = (s) => (String(s).match(/\p{L}/gu) || []).length;
+
+// "Development / Technology" options. Keep in sync with
+// client/src/constants/technologies.js. "Other" lets staff type their own.
+export const TECHNOLOGIES = [
+  "MERN Stack", "MEAN Stack", "Full Stack Java", "Python / Django", "PHP / Laravel", "React.js", "Node.js",
+  "Angular", ".NET", "Android", "Flutter", "UI/UX Design", "Data Science / AI-ML", "Software Testing",
+  "Digital Marketing", "Cloud / DevOps",
+];
+
+/**
+ * Development / Technology: a listed option (any capitalisation, saved with the
+ * canonical spelling) or a specific custom technology from "Other".
+ * Returns { value } or { error }.
+ */
+export const normalizeTechnology = (raw) => {
+  const v = String(raw ?? "").trim().replace(/\s+/g, " ");
+  if (!v) return { error: "Development / Technology is required" };
+  const listed = TECHNOLOGIES.find((t) => t.toLowerCase() === v.toLowerCase());
+  if (listed) return { value: listed };
+  if (/^other$/i.test(v)) return { error: "Development / Technology: type the technology when choosing Other" };
+  if (v.length > 60) return { error: "Development / Technology is too long (max 60 characters)" };
+  if (letterCount(v) < 2 || !/^[\p{L}\p{N}][\p{L}\p{N}\s.+#/&()\-]*$/u.test(v)) {
+    return { error: `Development / Technology "${v}" is not a valid technology name` };
+  }
+  return { value: v };
+};
+
+/**
+ * Mobile numbers. Indian mobiles: 10 digits starting 6-9, optionally written
+ * with +91 / 91 / 0 in front. Other countries: must start with + and the
+ * country code, 8-15 digits in total. Returns { value } or { error }.
+ */
+export const normalizeMobile = (raw) => {
+  const phone = String(raw ?? "").trim();
+  if (!phone) return { error: "Mobile number is required" };
+  if (!/^\+?[\d\s()-]+$/.test(phone)) return { error: `Mobile number "${phone}" contains invalid characters` };
+  const digits = phone.replace(/\D/g, "");
+  let national = null;
+  if (phone.startsWith("+")) {
+    if (digits.startsWith("91")) national = digits.slice(2);
+    else if (digits.length >= 8 && digits.length <= 15) return { value: phone.replace(/\s+/g, " ") };
+    else return { error: `Mobile number "${phone}" is not a valid international number` };
+  } else if (digits.length === 10) national = digits;
+  else if (digits.length === 11 && digits.startsWith("0")) national = digits.slice(1);
+  else if (digits.length === 12 && digits.startsWith("91")) national = digits.slice(2);
+  else return { error: `Mobile number "${phone}" must be a 10-digit mobile number (or start with + for other countries)` };
+  if (!/^[6-9]\d{9}$/.test(national)) return { error: `Mobile number "${phone}" is not a valid Indian mobile number` };
+  return { value: phone.replace(/\s+/g, " ") };
+};
 
 // Fields staff may set through the common intern APIs
 export const INTERN_FIELDS = [
   "name", "email", "phone", "department", "position", "joiningDate", "internshipEndDate",
-  "internshipStatus", "batch", "workMode", "college", "degree", "graduationYear", "program", "address",
+  "internshipStatus", "batch", "workMode", "college", "degree", "graduationYear", "program",
 ];
 
 // Last 10 digits, so "+91 98765-43210" and "9876543210" match
@@ -46,46 +98,41 @@ const parseWorkMode = (v) => {
   return WORK_MODES.find((m) => m.toLowerCase() === s) || labels[s] || undefined;
 };
 
-// Accepts ISO strings, Date objects and Excel serial day numbers
-const parseDate = (v) => {
-  if (v === undefined || v === null || v === "") return null;
-  if (typeof v === "number" || /^\d{5}$/.test(str(v))) {
-    const n = Number(v);
-    if (n > 20000 && n < 80000) return new Date(Date.UTC(1899, 11, 30) + n * 86400000);
-  }
-  const d = new Date(v);
-  return isNaN(d.getTime()) ? undefined : d;
-};
 
 /**
  * Validate + normalise intern input.
  * partial=true (updates) only checks fields that are present.
  * Returns { data, errors } — data only contains recognised fields.
  */
-export const normalizeIntern = (raw = {}, { partial = false } = {}) => {
+/**
+ * Options:
+ *   partial        updates: only validate fields that are present
+ *   dateFormat     source format for text dates (bulk import); see utils/dateParse.js
+ *   requireProgram Development / Technology is mandatory (new interns, imports)
+ */
+export const normalizeIntern = (raw = {}, { partial = false, dateFormat = null, requireProgram = !partial } = {}) => {
   const data = {};
   const errors = [];
   const has = (k) => raw[k] !== undefined;
   const need = (k) => !partial || has(k);
 
   if (need("name")) {
-    const name = str(raw.name);
-    if (name.length < 2) errors.push("Full name is required");
+    const name = str(raw.name).replace(/\s+/g, " ");
+    if (!name) errors.push("Full name is required");
     else if (name.length > 100) errors.push("Full name is too long");
+    else if (!NAME_RE.test(name) || letterCount(name) < 2) errors.push(`Full name "${name}" must have at least 2 letters (letters, spaces, . ' - only)`);
     else data.name = name;
   }
   if (need("email")) {
     const email = str(raw.email).toLowerCase();
     if (!email) errors.push("Email is required");
-    else if (!EMAIL_RE.test(email) || email.length > 150) errors.push("Email is invalid");
+    else if (!EMAIL_RE.test(email) || email.length > 150 || email.includes("..")) errors.push(`Email "${email}" is not a valid email address`);
     else data.email = email;
   }
   if (need("phone")) {
-    const phone = str(raw.phone);
-    const digits = phone.replace(/\D/g, "");
-    if (!phone) errors.push("Mobile number is required");
-    else if (digits.length < 10 || digits.length > 15 || !/^[+\d\s()-]+$/.test(phone)) errors.push("Mobile number is invalid");
-    else data.phone = phone;
+    const m = normalizeMobile(raw.phone);
+    if (m.error) errors.push(m.error);
+    else data.phone = m.value;
   }
   if (need("department")) {
     const dept = parseDepartment(raw.department);
@@ -95,15 +142,23 @@ export const normalizeIntern = (raw = {}, { partial = false } = {}) => {
   }
   if (has("position") || !partial) data.position = str(raw.position).slice(0, 100) || "Intern";
 
+  // With a dateFormat (imports) text dates are parsed strictly in that format;
+  // without one, only unambiguous values (ISO, Excel serial, Date) are accepted.
+  const readDate = (key, label) => {
+    const r = parseDateWithFormat(raw[key], dateFormat);
+    if (r.empty) return { empty: true };
+    if (r.date) return { date: r.date };
+    return { error: dateError(label, str(raw[key]), dateFormat, r.error) };
+  };
   if (has("joiningDate") || !partial) {
-    const d = parseDate(raw.joiningDate);
-    if (d === undefined) errors.push("Joining date is invalid");
-    else data.joiningDate = d || new Date();
+    const r = readDate("joiningDate", "Joining date");
+    if (r.error) errors.push(r.error);
+    else data.joiningDate = r.date || new Date();
   }
   if (has("internshipEndDate")) {
-    const d = parseDate(raw.internshipEndDate);
-    if (d === undefined) errors.push("Internship end date is invalid");
-    else data.internshipEndDate = d; // null clears it
+    const r = readDate("internshipEndDate", "Internship end date");
+    if (r.error) errors.push(r.error);
+    else data.internshipEndDate = r.date || null; // empty clears it
   }
   if (data.joiningDate && data.internshipEndDate && data.internshipEndDate < data.joiningDate) {
     errors.push("Internship end date is before the joining date");
@@ -123,17 +178,21 @@ export const normalizeIntern = (raw = {}, { partial = false } = {}) => {
     if (!Number.isInteger(y) || y < 1990 || y > 2100) errors.push("Graduation year is invalid");
     else data.graduationYear = y;
   }
-  for (const [k, max] of [["batch", 100], ["college", 150], ["degree", 100], ["program", 100], ["address", 500]]) {
+  if (has("program") || requireProgram) {
+    const t = normalizeTechnology(raw.program);
+    if (t.error && (requireProgram || str(raw.program))) errors.push(t.error);
+    else if (t.value) data.program = t.value;
+    else data.program = "";
+  }
+  // College is optional; address is no longer collected (old values stay stored)
+  for (const [k, max] of [["batch", 100], ["college", 150], ["degree", 100]]) {
     if (has(k)) {
       const v = str(raw[k]);
       if (v.length > max) errors.push(`${k[0].toUpperCase() + k.slice(1)} is too long`);
       else data[k] = v;
     }
   }
-  if (has("loginId") && str(raw.loginId)) {
-    if (!LOGIN_RE.test(str(raw.loginId))) errors.push("Login ID must be 3–50 letters, numbers, dots, dashes or underscores");
-    else data.loginId = str(raw.loginId);
-  }
+  // Login ID is always the email address; a supplied loginId is ignored
   if (has("password") && str(raw.password)) {
     if (String(raw.password).length < 6) errors.push("Password must be at least 6 characters");
     else data.password = String(raw.password);
@@ -168,7 +227,8 @@ export const duplicateErrors = (data, index) => {
   if (data.email && index.byEmail.has(data.email)) hit(index.byEmail.get(data.email), "Email");
   const pk = phoneKey(data.phone);
   if (pk.length >= 10 && index.byPhone.has(pk)) hit(index.byPhone.get(pk), "Mobile number");
-  if (data.loginId && index.loginIds.has(data.loginId.toLowerCase())) errors.push("Login ID is already taken");
+  // The email doubles as the login ID, so it must not be another account's login ID either
+  if (data.email && !index.byEmail.has(data.email) && index.loginIds.has(data.email)) errors.push("Email is already used as another account's login ID");
   return errors;
 };
 

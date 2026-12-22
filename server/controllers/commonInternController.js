@@ -6,8 +6,9 @@ import Employee from "../models/employeeModel.js";
 import ImportBatch from "../models/importBatchModel.js";
 import ActivityLog from "../models/activityLogModel.js";
 import {
-  normalizeIntern, loadDuplicateIndex, duplicateErrors, makeLoginId, phoneKey, INTERN_FIELDS, STAFF_HIDDEN_FIELDS, withIdentityLock,
+  normalizeIntern, loadDuplicateIndex, duplicateErrors, phoneKey, INTERN_FIELDS, STAFF_HIDDEN_FIELDS, withIdentityLock,
 } from "../utils/internData.js";
+import { DATE_FORMATS } from "../utils/dateParse.js";
 import { encryptPassword, generatePassword } from "../utils/internPassword.js";
 import { logActivity } from "../utils/activity.js";
 
@@ -70,10 +71,10 @@ export const getIntern = async (req, res) => {
 };
 
 /* ------------------------------ CREATE ------------------------------ */
-// Builds the document for a validated intern, generating a login if needed
+// Builds the document for a validated intern. The login ID is the email address.
 const buildIntern = (data, index, actor, source) => {
-  const loginId = data.loginId || makeLoginId(data.email, index.loginIds);
-  if (data.loginId) index.loginIds.add(data.loginId.toLowerCase());
+  const loginId = data.email;
+  index.loginIds.add(loginId);
   const password = data.password || generatePassword(10);
   const doc = {
     ...data,
@@ -107,7 +108,7 @@ export const createIntern = async (req, res) => {
     });
     res.status(201).json({ success: true, intern: toStaffView(intern.toObject()), credentials });
   } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ success: false, message: "Email, mobile number or login ID already exists" });
+    if (err.code === 11000) return res.status(409).json({ success: false, message: "An intern with this email or mobile number already exists" });
     throw err;
   }
   });
@@ -121,12 +122,25 @@ export const updateIntern = async (req, res) => {
   // Only admins may switch an account on/off here
   if (req.actor.role === "admin" && ["Active", "Inactive"].includes(req.body?.status)) input.status = req.body.status;
 
+  const intern = await Employee.findOne({ _id: req.params.id, ...NOT_DELETED });
+  if (!intern) return res.status(404).json({ success: false, message: "Intern not found" });
+
+  // Older records may predate the stricter name / mobile / technology rules.
+  // Re-sending an unchanged value must not block editing other fields.
+  for (const k of ["name", "phone", "program"]) {
+    if (k in input && String(input[k] ?? "").trim() === String(intern[k] ?? "").trim()) delete input[k];
+  }
+
   const { data, errors } = normalizeIntern(input, { partial: true });
   if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
   if (input.status) data.status = input.status;
 
-  const intern = await Employee.findOne({ _id: req.params.id, ...NOT_DELETED });
-  if (!intern) return res.status(404).json({ success: false, message: "Intern not found" });
+  // The email is the login: keep them together when the email changes
+  // (accounts with a different, legacy login ID keep that login ID)
+  const oldEmail = String(intern.email || "").toLowerCase();
+  if (data.email && data.email !== oldEmail && (!intern.loginId || String(intern.loginId).toLowerCase() === oldEmail)) {
+    data.loginId = data.email;
+  }
 
   if (data.email || data.phone) {
     const index = await loadDuplicateIndex(intern._id);
@@ -184,28 +198,52 @@ export const restoreIntern = async (req, res) => {
 
 /* ------------------------------ BULK IMPORT ------------------------------ */
 // Validates rows against required fields, each other and the database.
-const validateRows = (rows, index) => {
+// dateFormat says how text dates in the file are written (see utils/dateParse.js).
+const isDateError = (e) => /^(Joining date|Internship end date)/.test(e);
+const isMissingError = (e) => / is required$/.test(e);
+
+const validateRows = (rows, index, dateFormat = null) => {
   const seenEmail = new Map();
   const seenPhone = new Map();
   const valid = [];
   const invalid = [];
+  const counts = { duplicates: 0, missingRequired: 0, dateErrors: 0 };
 
   rows.forEach((raw, i) => {
     const rowNo = Number(raw?._row) || i + 2; // spreadsheet row (header is row 1)
     const { _row, ...fields } = raw || {};
-    const { data, errors } = normalizeIntern(fields);
-    if (!errors.length) {
-      errors.push(...duplicateErrors(data, index));
+    const { data, errors } = normalizeIntern(fields, { dateFormat });
+    const dupes = [];
+    // Duplicates are checked even when other fields are wrong, so the preview
+    // shows every problem with the row at once
+    if (data.email || data.phone) {
+      dupes.push(...duplicateErrors({ email: data.email, phone: data.phone }, index));
       const pk = phoneKey(data.phone);
-      if (seenEmail.has(data.email)) errors.push(`Email duplicates row ${seenEmail.get(data.email)} in this file`);
-      if (pk && seenPhone.has(pk)) errors.push(`Mobile number duplicates row ${seenPhone.get(pk)} in this file`);
+      if (data.email && seenEmail.has(data.email)) dupes.push(`Email duplicates row ${seenEmail.get(data.email)} in this file`);
+      if (pk && seenPhone.has(pk)) dupes.push(`Mobile number duplicates row ${seenPhone.get(pk)} in this file`);
       if (data.email && !seenEmail.has(data.email)) seenEmail.set(data.email, rowNo);
       if (pk && !seenPhone.has(pk)) seenPhone.set(pk, rowNo);
     }
-    if (errors.length) invalid.push({ row: rowNo, data: fields, errors });
-    else valid.push({ row: rowNo, data });
+    errors.push(...dupes);
+    if (errors.length) {
+      if (dupes.length) counts.duplicates++;
+      if (errors.some(isMissingError)) counts.missingRequired++;
+      if (errors.some(isDateError)) counts.dateErrors++;
+      invalid.push({ row: rowNo, data: fields, errors });
+    } else valid.push({ row: rowNo, data });
   });
-  return { valid, invalid };
+  return { valid, invalid, counts };
+};
+
+// Optional dateFormat from the request; undefined when it is not a known format
+const readDateFormat = (req, res) => {
+  const f = req.body?.dateFormat;
+  if (f === undefined || f === null || f === "") return null;
+  if (!DATE_FORMATS.includes(f)) {
+    res.status(400).json({ success: false, message: `Unknown date format. Use one of ${DATE_FORMATS.join(", ")}` });
+    return undefined;
+  }
+  return f;
 };
 
 const readRows = (req, res) => {
@@ -224,9 +262,11 @@ const readRows = (req, res) => {
 export const previewImport = async (req, res) => {
   const rows = readRows(req, res);
   if (!rows) return;
+  const dateFormat = readDateFormat(req, res);
+  if (dateFormat === undefined) return;
   const index = await loadDuplicateIndex();
-  const { valid, invalid } = validateRows(rows, index);
-  res.json({ success: true, total: rows.length, valid, invalid });
+  const { valid, invalid, counts } = validateRows(rows, index, dateFormat);
+  res.json({ success: true, total: rows.length, valid, invalid, counts, dateFormat });
 };
 
 /**
@@ -236,7 +276,7 @@ export const previewImport = async (req, res) => {
  * already saved are recognised (importJob field) instead of duplicated, and
  * each generated login is handed to onCredential as soon as it exists.
  */
-export const performImport = async ({ rows, fileName, actor, jobId = null, onProgress, onCredential }) => {
+export const performImport = async ({ rows, fileName, actor, dateFormat = null, jobId = null, onProgress, onCredential }) => {
   const created = [];
   const credentials = [];
   let pending = rows;
@@ -250,7 +290,7 @@ export const performImport = async ({ rows, fileName, actor, jobId = null, onPro
 
   // Re-validate on the server; never trust a preview the client sends back
   const index = await loadDuplicateIndex();
-  const { valid, invalid } = validateRows(pending, index);
+  const { valid, invalid } = validateRows(pending, index, dateFormat);
   const failed = [...invalid];
 
   // One by one so a race (someone adds the same email meanwhile) fails just
@@ -270,7 +310,7 @@ export const performImport = async ({ rows, fileName, actor, jobId = null, onPro
       credentials.push(c);
       if (onCredential) await onCredential(c);
     } catch (err) {
-      failed.push({ row, data, errors: [err.code === 11000 ? "Email or login ID already exists" : "Could not save this row"] });
+      failed.push({ row, data, errors: [err.code === 11000 ? "An intern with this email or mobile number already exists" : "Could not save this row"] });
     }
     if (onProgress && (++n % 10 === 0 || n === valid.length)) await onProgress(n + (rows.length - pending.length), rows.length);
   }
@@ -297,6 +337,8 @@ export const commitImport = async (req, res) => {
   const rows = readRows(req, res);
   if (!rows) return;
   const fileName = String(req.body?.fileName || "upload").slice(0, 255);
+  const dateFormat = readDateFormat(req, res);
+  if (dateFormat === undefined) return;
 
   // ?async=1 -> run as a background job and return immediately (HTTP 202).
   // The same file queued twice while the first is still running returns the
@@ -305,15 +347,15 @@ export const commitImport = async (req, res) => {
     const { enqueue, hashOf } = await import("../jobs/queue.js");
     const { job, duplicate } = await enqueue({
       type: "intern-import",
-      payload: { rows, fileName },
-      dedupeKey: `import:${req.actor.id}:${hashOf(rows)}`,
+      payload: { rows, fileName, dateFormat },
+      dedupeKey: `import:${req.actor.id}:${hashOf({ rows, dateFormat })}`,
       createdBy: { ...by(req.actor), email: req.actor.email },
       total: rows.length,
     });
     return res.status(202).json({ success: true, jobId: job._id, status: job.status, duplicate });
   }
 
-  const result = await performImport({ rows, fileName, actor: req.actor });
+  const result = await performImport({ rows, fileName, actor: req.actor, dateFormat });
   res.status(result.summary.imported ? 201 : 200).json({
     success: true,
     ...result,

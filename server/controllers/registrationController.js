@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import RegistrationForm from "../models/registrationFormModel.js";
 import Registration from "../models/registrationModel.js";
 import Employee from "../models/employeeModel.js";
-import { normalizeIntern, loadDuplicateIndex, duplicateErrors, makeLoginId, phoneKey, DEPARTMENTS } from "../utils/internData.js";
+import { normalizeIntern, loadDuplicateIndex, duplicateErrors, phoneKey, DEPARTMENTS } from "../utils/internData.js";
 import { encryptPassword, generatePassword } from "../utils/internPassword.js";
 import { logActivity } from "../utils/activity.js";
 import { withTransaction } from "../utils/transaction.js";
@@ -124,12 +124,11 @@ export const submitRegistration = async (req, res) => {
   const { data, errors } = normalizeIntern({
     name: body.fullName, email: body.email, phone: body.phone, department: form.defaultDepartment,
     college: body.college, degree: body.degree, graduationYear: body.graduationYear,
-    program: body.program, workMode: body.workMode, address: body.address,
+    program: body.program, workMode: body.workMode,
   });
-  if (!data.college) errors.push("College name is required");
+  // College is optional; address is no longer collected
   if (!data.degree) errors.push("Degree / course is required");
-  if (!data.program) errors.push("Technology / internship program is required");
-  if (form.programs?.length && data.program && !form.programs.includes(data.program)) errors.push("Please choose a program from the list");
+  if (form.programs?.length && data.program && !form.programs.some((p) => p.toLowerCase() === data.program.toLowerCase())) errors.push("Please choose a program from the list");
   let resumeUrl = "";
   if (body.resumeUrl) {
     try {
@@ -156,7 +155,7 @@ export const submitRegistration = async (req, res) => {
   const reg = await Registration.create({
     form: form._id, fullName: data.name, email: data.email, phone: data.phone, phoneKey: pk,
     college: data.college, degree: data.degree, graduationYear: data.graduationYear, program: data.program,
-    workMode: data.workMode, address: data.address, resumeUrl,
+    workMode: data.workMode, resumeUrl,
   });
   await RegistrationForm.updateOne({ _id: form._id }, { $inc: { submissionCount: 1 } });
   await logActivity({ role: "public", name: data.name, email: data.email }, {
@@ -212,8 +211,8 @@ export const approveRegistration = async (req, res) => {
       joiningDate: overrides.joiningDate || new Date(),
       internshipEndDate: overrides.internshipEndDate || undefined,
       workMode: overrides.workMode || reg.workMode, batch: overrides.batch,
-      college: reg.college, degree: reg.degree, graduationYear: reg.graduationYear, program: reg.program, address: reg.address,
-    });
+      college: reg.college, degree: reg.degree, graduationYear: reg.graduationYear, program: reg.program,
+    }, { requireProgram: false }); // applications submitted before the technology rule still approve
     if (errors.length) {
       await release();
       return res.status(400).json({ success: false, message: errors[0], errors });
@@ -225,7 +224,7 @@ export const approveRegistration = async (req, res) => {
       return res.status(409).json({ success: false, message: dup[0] });
     }
 
-    const loginId = makeLoginId(data.email, index.loginIds);
+    const loginId = data.email; // the email is the login ID
     const password = generatePassword(10);
 
     // 2) Create the account and mark the application approved together

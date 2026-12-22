@@ -5,12 +5,14 @@ import { toast } from "react-hot-toast";
 import {
   Plus, Search, Users, Pencil, Trash2, Eye, ChevronLeft, ChevronRight, Download, Mail, Phone, GraduationCap, History,
 } from "lucide-react";
-import { formatDistanceToNowStrict, format } from "date-fns";
+import { formatDistanceToNowStrict } from "date-fns";
 import {
   PageHeader, Card, Button, Badge, Skeleton, EmptyState, ErrorState, Modal, Drawer, ConfirmDialog, Field, inputClass,
 } from "../employee/ui";
 import { DEPARTMENTS } from "../constants/departments";
 import { WORK_MODES, workModeInfo } from "../constants/workModes";
+import { TECHNOLOGIES, OTHER, listedTechnology } from "../constants/technologies";
+import { toDDMMYYYY } from "./dateFormats";
 import CredentialsDialog from "./CredentialsDialog";
 import { exportInterns } from "./fileUtils";
 import { newIdempotencyKey } from "../config/api";
@@ -18,18 +20,35 @@ import { newIdempotencyKey } from "../config/api";
 const PAGE_SIZE = 20;
 const deptName = (id) => DEPARTMENTS.find((d) => d.id === Number(id))?.name || "—";
 const MODE_TONE = { WFO: "blue", WFH: "green", Hybrid: "violet" };
-const day = (d) => (d ? format(new Date(d), "d MMM yyyy") : "—");
+const day = (d) => (d ? toDDMMYYYY(d) : "—");
 const toInput = (d) => (d ? String(d).slice(0, 10) : "");
 
 const EMPTY = {
   name: "", email: "", phone: "", department: "3", position: "", joiningDate: new Date().toISOString().slice(0, 10),
-  internshipEndDate: "", workMode: "WFO", batch: "", college: "", degree: "", graduationYear: "", program: "", address: "",
+  internshipEndDate: "", workMode: "WFO", batch: "", college: "", degree: "", graduationYear: "", program: "",
+};
+
+// Same rules as the server (server/utils/internData.js)
+const NAME_RE = /^[\p{L}][\p{L}\p{M}\s.'-]*$/u;
+const letters = (v) => (v.match(/\p{L}/gu) || []).length;
+const EMAIL_RE = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+const mobileError = (raw) => {
+  const v = raw.trim();
+  if (!v) return "Mobile number is required";
+  if (!/^\+?[\d\s()-]+$/.test(v)) return "Mobile number can contain only digits, spaces, ( ) - and a leading +";
+  const digits = v.replace(/\D/g, "");
+  if (v.startsWith("+") && !digits.startsWith("91")) return digits.length >= 8 && digits.length <= 15 ? "" : "Enter a valid international number (+ country code and number)";
+  const national = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits.length === 11 && digits.startsWith("0") ? digits.slice(1) : digits;
+  return /^[6-9]\d{9}$/.test(national) ? "" : "Enter a valid 10-digit Indian mobile number (or + and country code)";
 };
 
 /* ---------------- Add / edit form ---------------- */
 const InternForm = ({ open, onClose, initial, onSaved, api }) => {
   const editing = !!initial?._id;
   const [form, setForm] = useState(EMPTY);
+  // Development / Technology: a listed option, or "Other" + the typed technology
+  const [tech, setTech] = useState("");
+  const [otherTech, setOtherTech] = useState("");
   const [errors, setErrors] = useState([]);
   const [saving, setSaving] = useState(false);
   // Same key for every click of this dialog's submission -> created once
@@ -45,6 +64,10 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
       internshipEndDate: toInput(initial.internshipEndDate), workMode: initial.workMode || "WFO",
       graduationYear: initial.graduationYear ? String(initial.graduationYear) : "",
     } : EMPTY);
+    const saved = editing ? String(initial.program || "").trim() : "";
+    const listed = listedTechnology(saved);
+    setTech(listed || (saved ? OTHER : ""));
+    setOtherTech(listed ? "" : saved);
   }, [open, editing, initial]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -52,16 +75,34 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
   const submit = async (e) => {
     e.preventDefault();
     const local = [];
-    if (form.name.trim().length < 2) local.push("Full name is required");
-    if (!/^\S+@\S+\.\S{2,}$/.test(form.email.trim())) local.push("A valid email is required");
-    if (form.phone.replace(/\D/g, "").length < 10) local.push("A valid mobile number is required");
+    const program = tech === OTHER ? otherTech.trim() : tech;
+    // Older records keep values saved under earlier rules until they are changed
+    const changed = (k, v) => !editing || String(v).trim() !== String(initial[k] ?? "").trim();
+    const name = form.name.trim();
+    if (changed("name", name)) {
+      if (!name) local.push("Full name is required");
+      else if (!NAME_RE.test(name) || letters(name) < 2) local.push("Full name must have at least 2 letters (letters, spaces, . ' - only)");
+    }
+    if (!EMAIL_RE.test(form.email.trim())) local.push("A valid email address is required (it is the intern's login)");
+    if (changed("phone", form.phone)) {
+      const m = mobileError(form.phone);
+      if (m) local.push(m);
+    }
+    if (changed("program", program)) {
+      if (!tech) local.push("Choose a Development / Technology");
+      else if (tech === OTHER && !program) local.push("Type the technology for “Other”");
+      else if (tech === OTHER && (letters(program) < 2 || !/^[\p{L}\p{N}][\p{L}\p{N}\s.+#/&()-]*$/u.test(program))) local.push("Enter a valid technology name (at least 2 letters)");
+      else if (tech === OTHER && /^other$/i.test(program)) local.push("Type the actual technology instead of “Other”");
+    }
     if (form.internshipEndDate && form.joiningDate && form.internshipEndDate < form.joiningDate) local.push("End date is before the joining date");
     setErrors(local);
     if (local.length) return;
 
     setSaving(true);
     try {
-      const body = { ...form, internshipEndDate: form.internshipEndDate || (editing ? null : undefined), graduationYear: form.graduationYear || undefined };
+      const body = {
+        ...form, program, internshipEndDate: form.internshipEndDate || (editing ? null : undefined), graduationYear: form.graduationYear || undefined,
+      };
       const res = editing
         ? await api(`/interns/${initial._id}`, { method: "PATCH", body })
         : await api("/interns", { method: "POST", body, idempotencyKey: idemKey.current });
@@ -114,14 +155,24 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
           </Field>
           <Field label="Joining date" htmlFor="f-join"><input id="f-join" type="date" value={form.joiningDate} onChange={set("joiningDate")} className={inputClass} /></Field>
           <Field label="Internship end date" htmlFor="f-end"><input id="f-end" type="date" value={form.internshipEndDate} onChange={set("internshipEndDate")} className={inputClass} /></Field>
-          <Field label="Program / technology" htmlFor="f-prog"><input id="f-prog" value={form.program} onChange={set("program")} className={inputClass} placeholder="MERN Stack" /></Field>
+          <Field label="Development / Technology" htmlFor="f-tech" required>
+            <select id="f-tech" value={tech} onChange={(e) => setTech(e.target.value)} className={inputClass}>
+              <option value="">Select technology…</option>
+              {TECHNOLOGIES.map((t) => <option key={t} value={t}>{t}</option>)}
+              <option value={OTHER}>Other (type it)</option>
+            </select>
+          </Field>
+          {tech === OTHER && (
+            <Field label="Technology name" htmlFor="f-tech-other" required>
+              <input id="f-tech-other" value={otherTech} onChange={(e) => setOtherTech(e.target.value)} className={inputClass} maxLength={60} placeholder="e.g. Rust, Salesforce, Blockchain" autoFocus />
+            </Field>
+          )}
           <Field label="Batch" htmlFor="f-batch"><input id="f-batch" value={form.batch} onChange={set("batch")} className={inputClass} placeholder="Jan-2027" /></Field>
-          <Field label="College" htmlFor="f-college"><input id="f-college" value={form.college} onChange={set("college")} className={inputClass} /></Field>
+          <Field label="College (optional)" htmlFor="f-college"><input id="f-college" value={form.college} onChange={set("college")} className={inputClass} /></Field>
           <Field label="Degree / course" htmlFor="f-degree"><input id="f-degree" value={form.degree} onChange={set("degree")} className={inputClass} /></Field>
           <Field label="Graduation year" htmlFor="f-grad"><input id="f-grad" type="number" min="1990" max="2100" value={form.graduationYear} onChange={set("graduationYear")} className={inputClass} /></Field>
         </div>
-        <Field label="Address" htmlFor="f-addr"><textarea id="f-addr" rows={2} value={form.address} onChange={set("address")} className={inputClass} maxLength={500} /></Field>
-        {!editing && <p className="text-xs text-slate-500">A login ID and password are generated automatically and shown after saving.</p>}
+        {!editing && <p className="text-xs text-slate-500">The intern logs in with this email address. A password is generated automatically and shown after saving.</p>}
       </form>
     </Modal>
   );
@@ -142,8 +193,8 @@ const InternDetails = ({ id, api, onClose }) => {
   const rows = i ? [
     ["Department", deptName(i.department)], ["Position", i.position || "—"], ["Work mode", workModeInfo(i.workMode).label],
     ["Joined", day(i.joiningDate)], ["Internship ends", day(i.internshipEndDate)], ["Internship status", i.internshipStatus || "Ongoing"],
-    ["Batch", i.batch || "—"], ["Program", i.program || "—"], ["College", i.college || "—"], ["Degree", i.degree || "—"],
-    ["Graduation year", i.graduationYear || "—"], ["Login ID", i.loginId || "—"], ["Account", i.status],
+    ["Batch", i.batch || "—"], ["Development / Technology", i.program || "—"], ["College", i.college || "—"], ["Degree", i.degree || "—"],
+    ["Graduation year", i.graduationYear || "—"], ["Login", i.loginId || i.email], ["Account", i.status],
     ["Added", `${day(i.createdAt)}${i.createdBy?.name ? ` by ${i.createdBy.name} (${i.createdBy.role})` : ""}`],
   ] : [];
 
@@ -318,7 +369,7 @@ const InternDirectory = ({ api, title = "Interns", description, startWithAdd = f
                   <thead className="border-b border-slate-100 bg-slate-50/60 text-left text-xs font-medium text-slate-500">
                     <tr>
                       <th className="px-4 py-2.5">Intern</th><th className="px-4 py-2.5">Mobile</th><th className="px-4 py-2.5">Department</th>
-                      <th className="px-4 py-2.5">Work mode</th><th className="px-4 py-2.5">Program</th><th className="px-4 py-2.5">Joined</th>
+                      <th className="px-4 py-2.5">Work mode</th><th className="px-4 py-2.5">Technology</th><th className="px-4 py-2.5">Joined</th>
                       <th className="px-4 py-2.5 text-right">Actions</th>
                     </tr>
                   </thead>

@@ -7,7 +7,7 @@ import { API_BASE, newIdempotencyKey } from "../config/api";
 
 const YEARS = Array.from({ length: 12 }, (_, i) => new Date().getFullYear() - 4 + i);
 const MODES = [["WFO", "Work From Office"], ["WFH", "Work From Home"], ["Hybrid", "Hybrid"]];
-const EMPTY = { fullName: "", email: "", phone: "", college: "", degree: "", graduationYear: "", program: "", workMode: "", address: "", resumeUrl: "", website: "" };
+const EMPTY = { fullName: "", email: "", phone: "", college: "", degree: "", graduationYear: "", program: "", workMode: "", resumeUrl: "", website: "" };
 
 const inputCls = (err) =>
   `block w-full border-0 border-b-2 bg-transparent px-0 py-2 text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0 ${err ? "border-rose-400 focus:border-rose-500" : "border-slate-200 focus:border-violet-600"}`;
@@ -46,11 +46,15 @@ const Banner = ({ title, description }) => (
 
 const validate = (v, programs) => {
   const e = {};
-  if (v.fullName.trim().length < 2) e.fullName = "Enter your full name";
-  if (!/^\S+@\S+\.\S{2,}$/.test(v.email.trim())) e.email = "Enter a valid email address";
-  const digits = v.phone.replace(/\D/g, "");
-  if (digits.length < 10 || digits.length > 15) e.phone = "Enter a valid mobile number";
-  if (!v.college.trim()) e.college = "This question is required";
+  const name = v.fullName.trim();
+  if (!name) e.fullName = "Enter your full name";
+  else if (!/^[\p{L}][\p{L}\p{M}\s.'-]*$/u.test(name) || (name.match(/\p{L}/gu) || []).length < 2) e.fullName = "Use at least 2 letters (letters, spaces, . ' - only)";
+  if (!/^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(v.email.trim())) e.email = "Enter a valid email address";
+  const phone = v.phone.trim();
+  const digits = phone.replace(/\D/g, "");
+  const national = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits.length === 11 && digits.startsWith("0") ? digits.slice(1) : digits;
+  const intl = phone.startsWith("+") && !digits.startsWith("91") && digits.length >= 8 && digits.length <= 15;
+  if (!/^\+?[\d\s()-]+$/.test(phone) || !(intl || /^[6-9]\d{9}$/.test(national))) e.phone = "Enter a valid 10-digit mobile number (or + and country code)";
   if (!v.degree.trim()) e.degree = "This question is required";
   if (!v.program.trim()) e.program = programs.length ? "Choose a program" : "This question is required";
   if (!v.workMode) e.workMode = "Choose a mode";
@@ -179,7 +183,7 @@ const InternRegistrationForm = () => {
         <Question id="phone" label="Mobile number" required error={err("phone")}>
           <input id="phone" type="tel" inputMode="tel" value={values.phone} onChange={set("phone")} className={inputCls(err("phone"))} placeholder="Your answer" autoComplete="tel" {...aria("phone")} />
         </Question>
-        <Question id="college" label="College name" required error={err("college")}>
+        <Question id="college" label="College name" error={err("college")}>
           <input id="college" value={values.college} onChange={set("college")} className={inputCls(err("college"))} placeholder="Your answer" maxLength={150} {...aria("college")} />
         </Question>
         <Question id="degree" label="Degree / course" required error={err("degree")} hint="e.g. B.Tech Computer Engineering, BCA, MCA">
@@ -214,9 +218,6 @@ const InternRegistrationForm = () => {
               </label>
             ))}
           </div>
-        </Question>
-        <Question id="address" label="Address" error={err("address")}>
-          <textarea id="address" rows={2} value={values.address} onChange={set("address")} className={`${inputCls()} resize-none`} placeholder="Your answer" maxLength={500} />
         </Question>
         <Question id="resumeUrl" label="Resume link" error={err("resumeUrl")} hint="Optional: a Google Drive, Dropbox or portfolio link set to 'anyone with the link can view'.">
           <input id="resumeUrl" type="url" value={values.resumeUrl} onChange={set("resumeUrl")} className={inputCls(err("resumeUrl"))} placeholder="https://" {...aria("resumeUrl")} />

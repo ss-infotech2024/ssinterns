@@ -9,9 +9,9 @@ import { DEPARTMENTS } from "../utils/internData.js";
 const actorOf = (job) => ({ id: job.createdBy.id, role: job.createdBy.role, name: job.createdBy.name, email: job.createdBy.email });
 
 const importInterns = async (job) => {
-  const { rows, fileName } = job.payload;
+  const { rows, fileName, dateFormat = null } = job.payload;
   const result = await performImport({
-    rows, fileName, actor: actorOf(job), jobId: job._id,
+    rows, fileName, dateFormat, actor: actorOf(job), jobId: job._id,
     onProgress: (done, total) => reportProgress(job._id, done, total),
     // Persist each login as soon as it exists, so a crash can't lose it
     onCredential: (c) => Job.updateOne({ _id: job._id }, { $push: { credentials: c } }),
@@ -34,7 +34,7 @@ const EXPORT_COLUMNS = [
   ["Full Name", (i) => i.name], ["Email", (i) => i.email], ["Mobile", (i) => i.phone], ["Department", (i) => deptName(i.department)],
   ["Position", (i) => i.position], ["Joining Date", (i) => day(i.joiningDate)], ["Internship End Date", (i) => day(i.internshipEndDate)],
   ["Work Mode", (i) => i.workMode || "WFO"], ["Batch", (i) => i.batch], ["College", (i) => i.college], ["Degree", (i) => i.degree],
-  ["Graduation Year", (i) => i.graduationYear], ["Program", (i) => i.program], ["Address", (i) => i.address], ["Login ID", (i) => i.loginId],
+  ["Graduation Year", (i) => i.graduationYear], ["Development / Technology", (i) => i.program], ["Login ID", (i) => i.loginId],
   ["Status", (i) => i.status], ["Internship Status", (i) => i.internshipStatus || "Ongoing"], ["Added On", (i) => day(i.createdAt)],
 ];
 

@@ -53,9 +53,11 @@ const recalculateMetrics = async (employeeId) => {
 export const login = async (req, res) => {
   try {
     const { identifier, password, email, loginId } = req.body;
-    const userIdentifier = identifier || email || loginId;
+    // Strings only (an object here would become a query operator)
+    const rawId = identifier || email || loginId;
+    const userIdentifier = typeof rawId === "string" ? rawId.trim() : "";
 
-    if (!userIdentifier || !password) {
+    if (!userIdentifier || !password || typeof password !== "string") {
       return res.status(400).json({
         success: false,
         message: "Identifier and password required"
@@ -65,7 +67,7 @@ export const login = async (req, res) => {
     const employee = await Employee.findOne({
       deletedAt: null, // soft-deleted interns can't log in
       $or: [
-        { email: userIdentifier },
+        { email: userIdentifier.toLowerCase() }, // emails are stored lower-case
         { loginId: userIdentifier }
       ]
     });
