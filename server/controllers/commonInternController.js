@@ -155,6 +155,9 @@ export const updateIntern = async (req, res) => {
   });
   if (!changed.length) return res.json({ success: true, intern: toStaffView(intern.toObject()), message: "No changes" });
 
+  // Old and new values for the audit log (never the one-time update flag:
+  // staff corrections leave the intern's own one-time permission untouched)
+  const changes = Object.fromEntries(changed.map((k) => [k, { from: intern[k] ?? null, to: data[k] ?? null }]));
   for (const k of changed) intern[k] = data[k];
   if (data.internshipEndDate === null) intern.internshipEndDate = undefined;
   intern.updatedBy = by(req.actor);
@@ -162,7 +165,7 @@ export const updateIntern = async (req, res) => {
 
   await logActivity(req.actor, {
     action: "intern.update", entity: "intern", entityId: intern._id,
-    summary: `Updated ${intern.name}: ${changed.join(", ")}`, details: { fields: changed },
+    summary: `Updated ${intern.name}: ${changed.join(", ")}`, details: { fields: changed, changes },
   });
   res.json({ success: true, intern: toStaffView(intern.toObject()) });
 };

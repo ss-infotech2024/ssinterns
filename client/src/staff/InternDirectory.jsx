@@ -25,7 +25,7 @@ const toInput = (d) => (d ? String(d).slice(0, 10) : "");
 
 const EMPTY = {
   name: "", email: "", phone: "", department: "3", position: "", joiningDate: new Date().toISOString().slice(0, 10),
-  internshipEndDate: "", workMode: "WFO", batch: "", college: "", degree: "", graduationYear: "", program: "",
+  internshipEndDate: "", workMode: "WFO", batch: "", college: "", degree: "", branch: "", graduationYear: "", program: "",
 };
 
 // Same rules as the server (server/utils/internData.js)
@@ -170,6 +170,7 @@ const InternForm = ({ open, onClose, initial, onSaved, api }) => {
           <Field label="Batch" htmlFor="f-batch"><input id="f-batch" value={form.batch} onChange={set("batch")} className={inputClass} placeholder="Jan-2027" /></Field>
           <Field label="College (optional)" htmlFor="f-college"><input id="f-college" value={form.college} onChange={set("college")} className={inputClass} /></Field>
           <Field label="Degree / course" htmlFor="f-degree"><input id="f-degree" value={form.degree} onChange={set("degree")} className={inputClass} /></Field>
+          <Field label="Branch" htmlFor="f-branch"><input id="f-branch" value={form.branch} onChange={set("branch")} className={inputClass} maxLength={100} placeholder="e.g. Computer Science" /></Field>
           <Field label="Graduation year" htmlFor="f-grad"><input id="f-grad" type="number" min="1990" max="2100" value={form.graduationYear} onChange={set("graduationYear")} className={inputClass} /></Field>
         </div>
         {!editing && <p className="text-xs text-slate-500">The intern logs in with this email address. A password is generated automatically and shown after saving.</p>}
@@ -193,7 +194,7 @@ const InternDetails = ({ id, api, onClose }) => {
   const rows = i ? [
     ["Department", deptName(i.department)], ["Position", i.position || "—"], ["Work mode", workModeInfo(i.workMode).label],
     ["Joined", day(i.joiningDate)], ["Internship ends", day(i.internshipEndDate)], ["Internship status", i.internshipStatus || "Ongoing"],
-    ["Batch", i.batch || "—"], ["Development / Technology", i.program || "—"], ["College", i.college || "—"], ["Degree", i.degree || "—"],
+    ["Batch", i.batch || "—"], ["Development / Technology", i.program || "—"], ["College", i.college || "—"], ["Degree", i.degree || "—"], ["Branch", i.branch || "—"],
     ["Graduation year", i.graduationYear || "—"], ["Login", i.loginId || i.email], ["Account", i.status],
     ["Added", `${day(i.createdAt)}${i.createdBy?.name ? ` by ${i.createdBy.name} (${i.createdBy.role})` : ""}`],
   ] : [];

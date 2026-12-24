@@ -3,8 +3,9 @@ import { Routes, Route, NavLink, Link, useNavigate, useLocation, Navigate } from
 import { Toaster, toast } from "react-hot-toast";
 import {
   LayoutDashboard, ListChecks, Send, CalendarCheck, TrendingUp, Megaphone, FileText, UserRound,
-  GraduationCap, QrCode, Users, Wallet, Bell, Menu, X, LogOut, ChevronDown, CheckCheck, Loader2, UserCheck,
+  GraduationCap, QrCode, Users, Wallet, Bell, Menu, X, LogOut, ChevronDown, CheckCheck, Loader2, UserCheck, MapPinOff, RotateCcw,
 } from "lucide-react";
+import { clockInWithLocation, announceAttendanceChange } from "../lib/attendance";
 import { Modal, Button } from "../ui";
 
 // Pages
@@ -21,7 +22,7 @@ import StudentAttendance from "../pages/StudentAttendance";
 import LeadManagement from "../pages/LeadManagement";
 import LeaveApplicationForm from "../pages/LeaveApplicaationForm";
 import { internFetch, clearInternSession } from "../../config/api";
-import { fmtRelative, readStoredIntern } from "../lib/format";
+import { fmtRelative, fmtTime, readStoredIntern } from "../lib/format";
 
 const BASE = "/employee/dashboard";
 
@@ -292,6 +293,27 @@ const DashboardEmployee = () => {
 
   const isIntern = employee?.employeeType === "Intern";
 
+  // Automatic clock-in on the first sign-in of the day. The server creates
+  // today's record only once (refreshes / other tabs just get it back) and
+  // decides from the work mode whether the office location is required.
+  const [autoClock, setAutoClock] = useState({ state: "idle", message: "" });
+  const runAutoClockIn = useCallback(async () => {
+    setAutoClock({ state: "working", message: "" });
+    try {
+      const res = await clockInWithLocation("/attendance/auto-clock-in");
+      setAutoClock({ state: "done", message: "" });
+      if (res.created) {
+        toast.success(`Clocked in automatically at ${fmtTime(res.attendance?.clockIn)}`);
+        announceAttendanceChange();
+      }
+    } catch (err) {
+      setAutoClock({ state: "error", message: err.message, retryable: !!(err.locationError || err.outsideOffice || err.data?.needsLocation) });
+    }
+  }, []);
+  useEffect(() => {
+    if (isIntern) runAutoClockIn();
+  }, [isIntern, runAutoClockIn]);
+
   // After login, ask interns with an incomplete profile to complete it
   // (once per login session; a banner stays until it is complete)
   useEffect(() => {
@@ -409,6 +431,26 @@ const DashboardEmployee = () => {
                 Go to employer sign-in →
               </Link>
             </div>
+          )}
+          {isIntern && autoClock.state === "error" && (
+            <div className="mb-6 flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm sm:flex-row sm:items-center sm:justify-between" role="alert">
+              <p className="flex gap-2 text-rose-900">
+                <MapPinOff className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span><span className="font-medium">Attendance not marked.</span> {autoClock.message}</span>
+              </p>
+              <button
+                type="button"
+                onClick={runAutoClockIn}
+                className="inline-flex shrink-0 items-center gap-1.5 font-medium text-rose-700 hover:text-rose-900 hover:underline"
+              >
+                <RotateCcw className="h-4 w-4" /> Retry
+              </button>
+            </div>
+          )}
+          {isIntern && autoClock.state === "working" && (
+            <p className="mb-4 flex items-center gap-2 text-xs text-slate-500" role="status">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Marking today's attendance…
+            </p>
           )}
           {isIntern && missing.length > 0 && subPath !== "profile" && (
             <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm sm:flex-row sm:items-center sm:justify-between" role="status">

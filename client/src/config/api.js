@@ -46,7 +46,12 @@ const rawInternFetch = async (path, { method = "GET", body, signal, idempotencyK
     window.location.assign("/employee/login");
     throw new Error(data?.message || "Your session has expired. Please log in again.");
   }
-  if (!res.ok) throw new Error(data?.message || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data?.message || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 };
 

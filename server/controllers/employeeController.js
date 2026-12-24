@@ -4,7 +4,7 @@ import Task from "../models/taskModel.js";
 import jwt from "jsonwebtoken";
 import { encryptPassword, decryptPassword } from "../utils/internPassword.js";
 import { logActivity, actorFromReq } from "../utils/activity.js";
-import { loadDuplicateIndex, phoneKey } from "../utils/internData.js";
+import { loadDuplicateIndex, phoneKey, normalizeIntern, profileMissing } from "../utils/internData.js";
 import mongoose from "mongoose";
 import { startOfMonth } from "date-fns";
 import { computeTaskStats, computeAttendanceStats, performanceScore } from "../utils/internMetrics.js";
@@ -710,6 +710,7 @@ export const updateEmployee = async (req, res) => {
 
     if (updates.department) updates.department = Number(updates.department);
     updates.updatedBy = { id: req.user?._id, role: "admin", name: req.user?.email };
+    const before = await Employee.findById(id).select("-password").lean();
 
     const employee = await Employee.findByIdAndUpdate(id, updates, {
       new: true,
@@ -724,9 +725,12 @@ export const updateEmployee = async (req, res) => {
     }
 
     const fields = Object.keys(updates).filter((k) => !["updatedBy", "$unset", "pendingSalary"].includes(k));
+    if (updates.$unset?.internshipEndDate) fields.push("internshipEndDate");
+    // Salary values stay out: intern history is visible to employers
+    const changes = Object.fromEntries(fields.filter((k) => !/salary/i.test(k)).map((k) => [k, { from: before?.[k] ?? null, to: employee[k] ?? null }]));
     await logActivity(actorFromReq(req), {
       action: "intern.update", entity: "intern", entityId: employee._id,
-      summary: `Updated ${employee.name}: ${fields.join(", ")}`, details: { fields },
+      summary: `Updated ${employee.name}: ${fields.join(", ")}`, details: { fields, changes },
     });
 
     res.json({
@@ -1451,6 +1455,11 @@ export const getCurrentEmployee = async (req, res) => {
       internshipStatus: employee.internshipStatus || "Ongoing",
       batch: employee.batch || "",
       workMode: workModeOf(employee),
+      program: employee.program || "",
+      college: employee.college || "",
+      degree: employee.degree || "",
+      graduationYear: employee.graduationYear || null,
+      profileMissing: employee.employeeType === "Intern" ? profileMissing(employee) : [],
       performance: employee.performance,
       createdAt: employee.createdAt,
       updatedAt: employee.updatedAt,
@@ -1574,6 +1583,28 @@ export const updateProfile = async (req, res) => {
       return res.status(400).json({ success: false, message: "Name is too long" });
     }
 
+    // Optional profile details (same rules as the staff forms)
+    const extra = {};
+    for (const k of ["program", "college", "degree", "graduationYear"]) {
+      if (req.body[k] !== undefined && String(req.body[k] ?? "").trim() !== String(employee[k] ?? "").trim()) extra[k] = req.body[k];
+    }
+    const locked = ["program", "college", "degree"].filter((k) => k in extra && String(employee[k] ?? "").trim() !== "");
+    if (locked.length) {
+      return res.status(403).json({
+        success: false,
+        message: "Course, domain and college can be changed only through the one-time internship details update.",
+      });
+    }
+    if (Object.keys(extra).length) {
+      const { data, errors } = normalizeIntern(extra, { partial: true });
+      if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
+      Object.assign(updatedData, data);
+    }
+    // The email is the login: keep them together (a different legacy login ID stays)
+    if (formattedEmail !== employee.email.toLowerCase() && (!employee.loginId || employee.loginId.toLowerCase() === employee.email.toLowerCase())) {
+      updatedData.loginId = formattedEmail;
+    }
+
     const updatedEmployee = await Employee.findByIdAndUpdate(
       employeeId,
       { $set: updatedData },
@@ -1610,6 +1641,11 @@ export const updateProfile = async (req, res) => {
         internshipStatus: updatedEmployee.internshipStatus,
         batch: updatedEmployee.batch,
         workMode: workModeOf(updatedEmployee),
+        program: updatedEmployee.program || "",
+        college: updatedEmployee.college || "",
+        degree: updatedEmployee.degree || "",
+        graduationYear: updatedEmployee.graduationYear || null,
+        profileMissing: updatedEmployee.employeeType === "Intern" ? profileMissing(updatedEmployee) : [],
         stats: {
           totalTasks: tasks.length,
           completedTasks,

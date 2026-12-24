@@ -125,7 +125,7 @@ export const submitRegistration = async (req, res) => {
     name: body.fullName, email: body.email, phone: body.phone, department: form.defaultDepartment,
     college: body.college, degree: body.degree, graduationYear: body.graduationYear,
     program: body.program, workMode: body.workMode,
-  });
+  }, { requireProgram: true });
   // College is optional; address is no longer collected
   if (!data.degree) errors.push("Degree / course is required");
   if (form.programs?.length && data.program && !form.programs.some((p) => p.toLowerCase() === data.program.toLowerCase())) errors.push("Please choose a program from the list");

@@ -5,6 +5,7 @@ import { protectEmployee } from "../middleware/authEmployee.js"; // Employee mid
 import {
   clockIn,
   clockOut,
+  autoClockIn,
   getDailyAttendance,
   getAttendanceHistory,
   getEmployeeAttendance,
@@ -20,6 +21,8 @@ const router = Router();
    ============================== */
 router.post("/clock-in", protectEmployee, clockIn);
 router.post("/clock-out", protectEmployee, clockOut);
+// First sign-in of the day: creates today's record once (idempotent)
+router.post("/auto-clock-in", protectEmployee, autoClockIn);
 
 // Interns see only their own data
 router.get("/daily", protectEmployee, getDailyAttendance);

@@ -19,14 +19,19 @@ const attendanceSchema = new mongoose.Schema({
   },
   location: {
   name: { type: String, default: "Office" },
-  coordinates: {
-    type: [Number],   
-    required: true
-  },
-  distanceFromOffice: { type: Number, default: 0 }
+  // [lng, lat]. Empty for Work From Home clock-ins without a location;
+  // every record created before WFH support has coordinates.
+  coordinates: { type: [Number], default: undefined },
+  distanceFromOffice: { type: Number, default: 0 },
+  // true when checked against the office geofence on the server
+  verified: { type: Boolean }
 },
   // Set by the controllers already; declared so it is actually persisted
   isManual: { type: Boolean, default: false },
+  // Work mode at clock-in time, and whether it came from the automatic
+  // first-login clock-in (both absent on older records)
+  workMode: { type: String, enum: ["WFO", "WFH", "Hybrid"] },
+  autoClockIn: { type: Boolean },
 
 }, {
   timestamps: true,

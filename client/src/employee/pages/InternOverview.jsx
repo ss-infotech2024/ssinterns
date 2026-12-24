@@ -5,6 +5,7 @@ import {
   Megaphone, ArrowRight, TrendingUp, CalendarDays, AlertCircle, UserRound,
 } from "lucide-react";
 import { internFetch } from "../../config/api";
+import { ATTENDANCE_EVENT } from "../lib/attendance";
 import { Card, CardHeader, Badge, Skeleton, EmptyState, ErrorState, ProgressRing, ProgressBar, StatCard } from "../ui";
 import { fmtDate, fmtDue, fmtRelative, fmtTime, taskState, PRIORITY, departmentName, workModeDisplay } from "../lib/format";
 
@@ -63,6 +64,42 @@ const TaskRow = ({ task }) => {
   );
 };
 
+// "7h 05m" from decimal hours
+const fmtHours = (h) => {
+  const mins = Math.round((Number(h) || 0) * 60);
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
+};
+
+const TodayAttendance = ({ today }) => {
+  const state = !today ? "none" : today.clockOut ? "out" : "in";
+  const status = !today ? { label: "Not marked", tone: "slate" }
+    : state === "in" ? { label: today.status || "Present", tone: "green" }
+    : { label: today.status || "Present", tone: today.status === "Present" ? "green" : "amber" };
+  const items = [
+    { label: "Clock in", value: today?.clockIn ? fmtTime(today.clockIn) : "Not clocked in" },
+    { label: "Clock out", value: today?.clockOut ? fmtTime(today.clockOut) : today ? "Not clocked out" : "—" },
+    { label: "Status", value: <Badge tone={status.tone} dot>{status.label}</Badge> },
+    { label: "Working duration", value: state === "in" ? "In progress" : state === "out" ? fmtHours(today.hoursWorked) : "—" },
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="Today's attendance"
+        subtitle={today?.autoClockIn ? "Clocked in automatically when you signed in" : undefined}
+        action={<Link to={`${BASE}/attendance`} className="text-sm font-medium text-violet-700 hover:text-violet-900">Attendance →</Link>}
+      />
+      <dl className="grid grid-cols-2 gap-4 px-5 pb-5 sm:grid-cols-4">
+        {items.map((it) => (
+          <div key={it.label} className="min-w-0">
+            <dt className="text-xs text-slate-500">{it.label}</dt>
+            <dd className="mt-1 truncate text-sm font-semibold text-slate-900">{it.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+};
+
 const InternOverview = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -85,6 +122,13 @@ const InternOverview = () => {
     const ctrl = new AbortController();
     load(ctrl.signal);
     return () => ctrl.abort();
+  }, [load]);
+
+  // Refresh after the automatic (or a manual) clock-in
+  useEffect(() => {
+    const refresh = () => load();
+    window.addEventListener(ATTENDANCE_EVENT, refresh);
+    return () => window.removeEventListener(ATTENDANCE_EVENT, refresh);
   }, [load]);
 
   if (error && !data) return <ErrorState message={error} onRetry={() => load()} />;
@@ -149,6 +193,8 @@ const InternOverview = () => {
           </div>
         </div>
       </Card>
+
+      <TodayAttendance today={today} />
 
       {/* Key numbers */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

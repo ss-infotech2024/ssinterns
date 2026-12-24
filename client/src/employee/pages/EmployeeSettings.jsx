@@ -5,6 +5,7 @@ import { internFetch } from "../../config/api";
 import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, ErrorState, Field, inputClass } from "../ui";
 import { fmtDate, departmentName, workModeDisplay } from "../lib/format";
 import { TECHNOLOGIES, OTHER, listedTechnology } from "../../constants/technologies";
+import InternshipDetailsCard from "../components/InternshipDetailsCard";
 
 // Editable profile fields (strings, as held by the form)
 const toForm = (e) => {
@@ -145,7 +146,6 @@ const Profile = () => {
   const details = [
     { icon: Briefcase, label: "Role", value: me.position || "Intern" },
     { icon: Building2, label: "Department", value: departmentName(me.department) },
-    { icon: Briefcase, label: "Development / Technology", value: me.program || "Not set" },
     { icon: Users, label: "Batch", value: me.batch || "—" },
     { icon: MapPin, label: "Work mode", value: workModeDisplay(me.workMode).label },
     { icon: CalendarDays, label: "Joined", value: fmtDate(me.joiningDate) },
@@ -195,8 +195,10 @@ const Profile = () => {
             </div>
           ))}
         </dl>
-        <p className="mt-5 flex items-center gap-1.5 text-xs text-slate-500"><Lock className="h-3.5 w-3.5" />Role, department, batch, work mode and dates are managed by your coordinator.</p>
+        <p className="mt-5 flex items-center gap-1.5 text-xs text-slate-500"><Lock className="h-3.5 w-3.5" />Role, department, batch and work mode are managed by your coordinator.</p>
       </Card>
+
+      {me.employeeType === "Intern" && <InternshipDetailsCard />}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -211,25 +213,25 @@ const Profile = () => {
             <Field label="Phone" htmlFor="p-phone" error={errors.phone}>
               <input id="p-phone" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className={inputClass} placeholder="+91 98765 43210" autoComplete="tel" />
             </Field>
-            <Field label="Development / Technology" htmlFor="p-tech">
+            {!me.program && <Field label="Development / Technology" htmlFor="p-tech">
               <select id="p-tech" value={form.tech} onChange={set("tech")} className={inputClass}>
                 <option value="">Select technology…</option>
                 {TECHNOLOGIES.map((t) => <option key={t} value={t}>{t}</option>)}
                 <option value={OTHER}>Other (type it)</option>
               </select>
-            </Field>
-            {form.tech === OTHER && (
+            </Field>}
+            {!me.program && form.tech === OTHER && (
               <Field label="Your technology" htmlFor="p-tech-other" error={errors.otherTech}>
                 <input id="p-tech-other" value={form.otherTech} onChange={set("otherTech")} className={inputClass} maxLength={60} placeholder="e.g. Rust, Salesforce" />
               </Field>
             )}
-            <Field label="College" htmlFor="p-college">
+            {!me.college && <Field label="College" htmlFor="p-college">
               <input id="p-college" value={form.college} onChange={set("college")} className={inputClass} maxLength={150} />
-            </Field>
+            </Field>}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Degree / course" htmlFor="p-degree">
+              {!me.degree && <Field label="Degree / course" htmlFor="p-degree">
                 <input id="p-degree" value={form.degree} onChange={set("degree")} className={inputClass} maxLength={100} placeholder="e.g. B.Tech, BCA" />
-              </Field>
+              </Field>}
               <Field label="Graduation year" htmlFor="p-grad">
                 <select id="p-grad" value={form.graduationYear} onChange={set("graduationYear")} className={inputClass}>
                   <option value="">Select year…</option>

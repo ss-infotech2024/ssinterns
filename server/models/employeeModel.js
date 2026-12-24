@@ -51,7 +51,12 @@ const employeeSchema = new mongoose.Schema(
     degree: { type: String, trim: true, maxlength: 100 },
     graduationYear: { type: Number, min: 1990, max: 2100 },
     program: { type: String, trim: true, maxlength: 100 },
+    branch: { type: String, trim: true, maxlength: 100 },
     address: { type: String, trim: true, maxlength: 500 },
+    // Interns may change their internship details (dates, course, domain,
+    // college, branch) themselves exactly once; set when that update is saved.
+    // Staff corrections never touch it.
+    oneTimeUpdateUsedAt: { type: Date, default: null },
     // How the record was created
     source: { type: String, enum: ["admin", "employer", "import", "registration", "self", "legacy"] },
     createdBy: {
@@ -61,7 +66,7 @@ const employeeSchema = new mongoose.Schema(
     },
     updatedBy: {
       id: { type: mongoose.Schema.Types.ObjectId },
-      role: { type: String, enum: ["admin", "employer"] },
+      role: { type: String, enum: ["admin", "employer", "intern"] },
       name: { type: String }
     },
     // Background import job that created this record (makes job retries idempotent)

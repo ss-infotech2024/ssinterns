@@ -12,6 +12,7 @@ import {
   listAnnouncementsAdmin, createAnnouncementAdmin, deleteAnnouncementAdmin,
   updateInternshipStatusAdmin, getInternProgressAdmin
 } from "../controllers/internController.js";
+import { getInternshipDetails, updateInternshipDetails } from "../controllers/internProfileController.js";
 import { protectEmployee } from "../middleware/authEmployee.js";
 import { protect, adminOnly } from "../middleware/auth.js";
 import { protectAny } from "../middleware/authAny.js";
@@ -32,6 +33,9 @@ router.get("/me",protectEmployee, getCurrentEmployee);
 router.get("/me/overview", protectEmployee, getMyOverview);
 router.patch("/me/change-password",protectEmployee, changePassword);
 router.patch("/update-profile",protectEmployee, updateProfile);
+// One-time self-service update of internship details
+router.get("/me/internship-details", protectEmployee, getInternshipDetails);
+router.patch("/me/internship-details", protectEmployee, updateInternshipDetails);
 router.get('/my/tasks',protectEmployee, getMyTasks);
 router.get("/my/tasks/:id", protectEmployee, getMyTaskById);
 router.post("/my/tasks/:id/submit", protectEmployee, submitMyTask);

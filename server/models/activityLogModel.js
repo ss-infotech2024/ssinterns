@@ -6,7 +6,7 @@ const activityLogSchema = new mongoose.Schema(
   {
     actor: {
       id: { type: mongoose.Schema.Types.ObjectId },
-      role: { type: String, enum: ["admin", "employer", "public", "system"], required: true },
+      role: { type: String, enum: ["admin", "employer", "intern", "public", "system"], required: true },
       name: { type: String, trim: true },
       email: { type: String, trim: true }
     },

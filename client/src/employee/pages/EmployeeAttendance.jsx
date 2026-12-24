@@ -7,6 +7,7 @@ import {
 import { internFetch } from "../../config/api";
 import { PageHeader, Card, CardHeader, Button, Badge, Skeleton, EmptyState, ErrorState, StatCard, ConfirmDialog } from "../ui";
 import { fmtTime, ATTENDANCE_TONE, ATTENDANCE_LABEL, readStoredIntern } from "../lib/format";
+import { clockInWithLocation, announceAttendanceChange, ATTENDANCE_EVENT } from "../lib/attendance";
 
 const DAY_STYLE = {
   Present: "bg-emerald-500 text-white",
@@ -14,20 +15,6 @@ const DAY_STYLE = {
   "Half Day": "bg-amber-200 text-amber-900",
   Absent: "bg-rose-200 text-rose-900",
 };
-
-const getPosition = () =>
-  new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("Location isn't supported on this device."));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(resolve, (err) => {
-      const msg = err.code === 1
-        ? "Location permission is blocked. Allow location access for this site and try again."
-        : "Couldn't get your location. Move to an open area and try again.";
-      reject(new Error(msg));
-    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
-  });
 
 const InternAttendance = () => {
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
@@ -54,6 +41,12 @@ const InternAttendance = () => {
     }
   }, [monthKey]);
   useEffect(() => { load(); }, [load]);
+  // The dashboard's automatic clock-in may finish after this page loaded
+  useEffect(() => {
+    window.addEventListener(ATTENDANCE_EVENT, load);
+    return () => window.removeEventListener(ATTENDANCE_EVENT, load);
+  }, [load]);
+  const isWFH = (readStoredIntern()?.workMode || "WFO") === "WFH";
 
   const records = useMemo(() => data?.records || [], [data]);
   const todayRecord = isCurrentMonth ? records.find((r) => isToday(new Date(r.date))) : null;
@@ -62,14 +55,11 @@ const InternAttendance = () => {
   const clockIn = async () => {
     setClocking("in");
     try {
-      const pos = await getPosition();
-      const res = await internFetch("/attendance/clock-in", {
-        method: "POST",
-        body: { latitude: pos.coords.latitude, longitude: pos.coords.longitude, locationName: "Current Location" },
-      });
+      // Location is read only if the server needs it (WFO / Hybrid)
+      const res = await clockInWithLocation("/attendance/clock-in");
       toast.success(res.message || "Clocked in");
+      announceAttendanceChange();
       if (!isCurrentMonth) setMonth(startOfMonth(new Date()));
-      else load();
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -83,7 +73,7 @@ const InternAttendance = () => {
       const res = await internFetch("/attendance/clock-out", { method: "POST" });
       toast.success(res.message || "Clocked out");
       setConfirmOut(false);
-      load();
+      announceAttendanceChange();
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -97,7 +87,7 @@ const InternAttendance = () => {
 
   return (
     <div>
-      <PageHeader title="Attendance" description="Clock in from the office and track your monthly attendance." />
+      <PageHeader title="Attendance" description="Your attendance is marked automatically when you sign in. Track your monthly attendance here." />
 
       {/* Today */}
       <Card className="mb-6 p-5">
@@ -125,7 +115,9 @@ const InternAttendance = () => {
             )}
           </div>
         </div>
-        <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><MapPin className="h-3.5 w-3.5" />Your location is checked against the office when you clock in.</p>
+        <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><MapPin className="h-3.5 w-3.5" />{isWFH
+          ? "You work from home: no location check is needed to clock in."
+          : "Your location is checked against the office when you clock in."}</p>
       </Card>
 
       {/* Month switcher */}

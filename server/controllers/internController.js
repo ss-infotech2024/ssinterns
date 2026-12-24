@@ -122,7 +122,10 @@ export const getMyOverview = async (req, res) => {
         month: monthAttendance,
         overall: overallAttendance,
         today: todayRecord
-          ? { clockIn: todayRecord.clockIn, clockOut: todayRecord.clockOut || null, status: todayRecord.status }
+          ? {
+              clockIn: todayRecord.clockIn, clockOut: todayRecord.clockOut || null, status: todayRecord.status,
+              hoursWorked: todayRecord.hoursWorked || 0, autoClockIn: !!todayRecord.autoClockIn,
+            }
           : null
       },
       performance: { score, level: performanceLevel(score) },

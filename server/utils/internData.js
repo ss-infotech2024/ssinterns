@@ -72,7 +72,7 @@ export const normalizeMobile = (raw) => {
 // Fields staff may set through the common intern APIs
 export const INTERN_FIELDS = [
   "name", "email", "phone", "department", "position", "joiningDate", "internshipEndDate",
-  "internshipStatus", "batch", "workMode", "college", "degree", "graduationYear", "program",
+  "internshipStatus", "batch", "workMode", "college", "degree", "graduationYear", "program", "branch",
 ];
 
 // Last 10 digits, so "+91 98765-43210" and "9876543210" match
@@ -84,7 +84,7 @@ export const phoneKey = (phone) => {
 const str = (v) => (v === undefined || v === null ? "" : String(v).trim());
 
 const parseDepartment = (v) => {
-  if (v === undefined || v === null || v === "") return null;
+  if (v === undefined || v === null || str(v) === "") return null;
   const n = Number(v);
   if (Number.isInteger(n) && DEPARTMENTS.some((d) => d.id === n)) return n;
   const byName = DEPARTMENTS.find((d) => d.name.toLowerCase() === str(v).toLowerCase());
@@ -104,13 +104,24 @@ const parseWorkMode = (v) => {
  * partial=true (updates) only checks fields that are present.
  * Returns { data, errors } — data only contains recognised fields.
  */
+export const DEFAULT_DEPARTMENT = 3; // Development
+
+// Details an intern is asked to fill in themselves after logging in
+export const PROFILE_FIELDS = [
+  ["phone", "Mobile number"], ["program", "Development / Technology"], ["college", "College"],
+  ["degree", "Degree / course"], ["graduationYear", "Graduation year"],
+];
+export const profileMissing = (e) =>
+  PROFILE_FIELDS.filter(([k]) => e?.[k] === undefined || e?.[k] === null || String(e[k]).trim() === "").map(([k, label]) => ({ field: k, label }));
+
 /**
  * Options:
  *   partial        updates: only validate fields that are present
  *   dateFormat     source format for text dates (bulk import); see utils/dateParse.js
- *   requireProgram Development / Technology is mandatory (new interns, imports)
+ *   requireProgram Development / Technology is mandatory (public registration form);
+ *                  staff may leave it blank and the intern completes it later
  */
-export const normalizeIntern = (raw = {}, { partial = false, dateFormat = null, requireProgram = !partial } = {}) => {
+export const normalizeIntern = (raw = {}, { partial = false, dateFormat = null, requireProgram = false } = {}) => {
   const data = {};
   const errors = [];
   const has = (k) => raw[k] !== undefined;
@@ -136,7 +147,9 @@ export const normalizeIntern = (raw = {}, { partial = false, dateFormat = null, 
   }
   if (need("department")) {
     const dept = parseDepartment(raw.department);
-    if (dept === null) errors.push("Department is required");
+    // Optional: new interns without one get Development (other modules such as
+    // leave requests expect every intern to have a department); edits keep the old value
+    if (dept === null) { if (!partial) data.department = DEFAULT_DEPARTMENT; }
     else if (dept === undefined) errors.push(`Department must be one of ${DEPARTMENTS.map((d) => d.name).join(", ")}`);
     else data.department = dept;
   }
@@ -185,7 +198,7 @@ export const normalizeIntern = (raw = {}, { partial = false, dateFormat = null, 
     else data.program = "";
   }
   // College is optional; address is no longer collected (old values stay stored)
-  for (const [k, max] of [["batch", 100], ["college", 150], ["degree", 100]]) {
+  for (const [k, max] of [["batch", 100], ["college", 150], ["degree", 100], ["branch", 100]]) {
     if (has(k)) {
       const v = str(raw[k]);
       if (v.length > max) errors.push(`${k[0].toUpperCase() + k.slice(1)} is too long`);

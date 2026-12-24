@@ -2,7 +2,7 @@ import Attendance from "../models/attendenceModel.js";
 import Employee from "../models/employeeModel.js";
 import { startOfDay, endOfDay, format } from "date-fns";
 
-import { isWithinAllowedRadius } from "../utils/isWithinAllowedRadius.js";
+import { checkClockInLocation, workModeOf } from "../utils/attendancePolicy.js";
 import { withKeyLock } from "../utils/keyLock.js";
 
 // One clock-in/out at a time per intern: a double tap or a retried request
@@ -15,61 +15,24 @@ const getDayRange = (dateStr) => {
 };
 
 /* ----------------------- CLOCK-IN ----------------------- */
+// The location rule comes from the work mode on the intern's record:
+// WFH needs no location, WFO and Hybrid must be inside the office geofence.
 const clockInUnlocked = async (req, res) => {
   try {
     const employeeId = req.employee._id;
-    const { latitude, longitude, locationName } = req.body;
 
-    /* 1️⃣ Validate GPS Access */
-    if (latitude === undefined || longitude === undefined) {
-      return res.status(400).json({
-        success: false,
-        message: "Location access required. Please enable GPS.",
-      });
-    }
-
-    const lat = parseFloat(latitude);
-    const lng = parseFloat(longitude);
-
-    /* 2️⃣ Validate Coordinates */
-    if (
-      isNaN(lat) || isNaN(lng) ||
-      lat < -90 || lat > 90 ||
-      lng < -180 || lng > 180
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid location coordinates",
-      });
-    }
-
-    /* 3️⃣ Verify Distance to Office */
-    const { isAllowed, distance } = isWithinAllowedRadius(lat, lng);
-
-    if (!isAllowed && distance === null) {
-      return res.status(500).json({
-        success: false,
-        message: "Office location is not configured. Please contact the administrator.",
-      });
-    }
-
-    if (!isAllowed) {
-      return res.status(403).json({
-        success: false,
-        message: `Clock-in denied. You are ${distance}m away from office (max: ${process.env.ALLOWED_DISTANCE_METERS}m)`,
-        distanceFromOffice: distance,
-      });
-    }
-
-    /* 4️⃣ Find Employee */
-    const employee = await Employee.findById(employeeId);
+    const employee = await Employee.findById(employeeId).select("name workMode employeeType");
     if (!employee) {
       return res.status(404).json({ success: false, message: "Employee not found" });
     }
 
+    /* 1️⃣ Location check for this work mode (nothing is saved on failure) */
+    const check = checkClockInLocation(employee, req.body);
+    if (!check.ok) return res.status(check.status).json(check.body);
+
     const today = getDayRange(new Date());
 
-    /* 5️⃣ Check if attendance record already exists */
+    /* 2️⃣ Check if attendance record already exists */
     const existing = await Attendance.findOne({
       employeeId,
       date: { $gte: today.start, $lte: today.end }
@@ -83,13 +46,6 @@ const clockInUnlocked = async (req, res) => {
       });
     }
 
-    /* 6️⃣ Prepare Location Object */
-    const locationData = {
-      name: locationName?.trim() || "Office",
-      coordinates: [lng, lat], // GeoJSON format
-      distanceFromOffice: distance,
-    };
-
     let record;
 
     /* Update or create */
@@ -98,7 +54,8 @@ const clockInUnlocked = async (req, res) => {
       existing.clockIn = new Date();
       existing.clockOut = null;
       existing.status = "Present";
-      existing.location = locationData;
+      existing.location = check.location;
+      existing.workMode = workModeOf(employee);
       existing.isManual = false;
 
       await existing.save();
@@ -110,7 +67,8 @@ const clockInUnlocked = async (req, res) => {
         date: today.start,
         clockIn: new Date(),
         status: "Present",
-        location: locationData,
+        location: check.location,
+        workMode: workModeOf(employee),
         isManual: false,
       });
     }
@@ -121,8 +79,9 @@ const clockInUnlocked = async (req, res) => {
       success: true,
       message: "Clocked in successfully",
       attendance: record.toObject({ getters: true }),
-      locationVerified: true,
-      distance,
+      locationVerified: check.location.verified === true,
+      distance: check.location.distanceFromOffice,
+      workMode: workModeOf(employee),
     });
 
   } catch (err) {
@@ -136,6 +95,67 @@ const clockInUnlocked = async (req, res) => {
       message: "Server error during clock-in",
       error: err.message,
     });
+  }
+};
+
+/* ------------------ AUTOMATIC CLOCK-IN ------------------ */
+// Called by the intern dashboard after sign-in. Creates today's attendance
+// record only if none exists yet, so repeated logins, refreshes and several
+// tabs never add a second record (per-intern lock + atomic upsert on the
+// day key + the unique (employeeId, date) index from scripts/ensure-indexes.js).
+// A day already worked (even if clocked out) is never re-opened here.
+export const autoClockIn = (req, res) => withKeyLock(`att:${req.employee._id}`, () => autoClockInUnlocked(req, res));
+
+const autoClockInUnlocked = async (req, res) => {
+  try {
+    const employeeId = req.employee._id;
+    const employee = await Employee.findById(employeeId).select("name workMode employeeType");
+    if (!employee) return res.status(404).json({ success: false, message: "Employee not found" });
+    if (employee.employeeType !== "Intern") {
+      return res.json({ success: true, created: false, skipped: true, message: "Automatic clock-in applies to interns only" });
+    }
+
+    const today = getDayRange(new Date());
+    const existing = await Attendance.findOne({ employeeId, date: { $gte: today.start, $lte: today.end } }).lean();
+    if (existing) {
+      return res.json({ success: true, created: false, attendance: existing, workMode: workModeOf(employee) });
+    }
+
+    const check = checkClockInLocation(employee, req.body);
+    if (!check.ok) return res.status(check.status).json(check.body);
+
+    let created = false;
+    let record;
+    try {
+      const r = await Attendance.findOneAndUpdate(
+        { employeeId, date: today.start },
+        {
+          $setOnInsert: {
+            employeeId, employeeName: employee.name, date: today.start, clockIn: new Date(), // server time
+            status: "Present", location: check.location, workMode: workModeOf(employee), isManual: false, autoClockIn: true,
+          },
+        },
+        { upsert: true, new: true, includeResultMetadata: true }
+      );
+      record = r.value;
+      created = !r.lastErrorObject?.updatedExisting;
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      // Another instance created it a moment ago
+      record = await Attendance.findOne({ employeeId, date: { $gte: today.start, $lte: today.end } });
+    }
+
+    return res.status(created ? 201 : 200).json({
+      success: true,
+      created,
+      message: created ? "Clocked in automatically" : "Already clocked in today",
+      attendance: record?.toObject ? record.toObject({ getters: true }) : record,
+      locationVerified: check.location.verified === true,
+      workMode: workModeOf(employee),
+    });
+  } catch (err) {
+    console.error("Auto clock-in error:", err);
+    return res.status(500).json({ success: false, message: "Server error during automatic clock-in" });
   }
 };
 
